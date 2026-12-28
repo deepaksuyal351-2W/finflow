@@ -329,6 +329,15 @@
     const CLOSED_STAGES = ['Disbursed', 'Delivered', 'Lost'];
     const WARMTH_LEVELS = ['Hot', 'Warm', 'Cold'];
     const UI_MODES = ['classic', 'compact', 'dark'];
+    const CALL_OUTCOMES = ['Connected', 'No Answer', 'Busy', 'Switched Off', 'WhatsApp Sent'];
+
+    /**
+     * Returns current calendar month key in YYYY-MM format.
+     */
+    function currentMonthKey() {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    }
 
     /**
      * Formats a Date into local YYYY-MM-DD for <input type="date">.
@@ -387,7 +396,7 @@
         cycleDay: 5,
         dayBasis: 365,              // 365 | 360
         bpiMode: 'excess',          // 'excess' (days > 30) | 'full' (all days Day-1 to 1st EMI)
-        bpiSettlement: 'first_emi', // 'first_emi' (add in 1st EMI) | 'capitalize' (add to loan principal)
+        bpiSettlement: 'capitalize', // Strictly capitalise Day-1 BPI into loan principal
         // Customer-facing share toggles (safe defaults!)
         shareOnRoad: true,
         shareLoanAmount: false,     // Optional toggle (unchecked by default)
@@ -406,10 +415,15 @@
       const now = Date.now();
       const hrs = (h) => new Date(now + h * 3600000).toISOString();
       const days = (d) => new Date(now + d * 86400000).toISOString();
+      const mk = currentMonthKey();
+      const dtNow = new Date();
+      const daysInMonth = new Date(dtNow.getFullYear(), dtNow.getMonth() + 1, 0).getDate();
+      const daysLeft = Math.max(1, daysInMonth - dtNow.getDate() + 1);
 
       return {
         version: 2,
         uiMode: 'classic',
+        marketShareBasis: 'finance',
         settings: {
           showroomName: 'Apex Motors — 2W Showroom',
           executiveName: 'Finance Desk',
@@ -418,9 +432,14 @@
           quoteDisclaimer: '*EMI figures are indicative and subject to financer approval. All EMIs are in Arrears (no Advance EMI).',
           gasUrl: ''
         },
+        counterByMonth: {
+          [mk]: { total: 48, cash: 16, finance: 32, target: 22, workingDaysLeft: daysLeft }
+        },
         lists: {
+          competitors: ['HDFC', 'Kotak', 'Cholamandalam', 'Bajaj', 'Cash'],
           sources: ['DSE', 'Dealer Counter', 'Walk-in', 'Referral', 'Online', 'Exchange'],
           dseNames: ['Amit', 'Suresh', 'Vikas', 'Pooja', 'Self'],
+          lostReasons: ['Low ROI', 'Higher LTV', 'Faster Approval', 'DSE Payout', 'Customer Not Eligible', 'Bought Cash'],
           vehicles: ['Classic 350', 'Hunter 350', 'Bullet 350', 'Activa 6G', 'Access 125', 'Pulsar N160', 'Apache RTR 160', 'Splendor Plus', 'Jupiter 125']
         },
         emiDefaults: getDefaultEmiConfig(),
@@ -560,6 +579,8 @@
             source: 'Walk-in',
             refName: 'Self',
             area: 'Lalkuan',
+            competitor: 'Cash',
+            lostReason: 'Bought Cash',
             nextFollowUp: '',
             note: 'Purchased cash from relative.',
             createdAt: days(-15),
@@ -640,6 +661,7 @@
     let leadsWarmthFilter = 'All';
     let leadsSourceFilter = 'All';
     let analyticsBasis = 'all';    // 'all' | 'disbursed' | 'active'
+    let selectedCounterMonth = ''; // Selected YYYY-MM inside Dealer Counter Sales
     let emiActiveSubTab = 'loan';  // 'loan' | 'charges' | 'plans'
     let emiWorkingLeadId = null;   // Lead linked when opening EMI / Quote
     let emiWorking = null;         // Live working copy of EMI calculator config
@@ -656,23 +678,37 @@
       const showroomName = rawSettings.showroomName || raw.dealerName || seed.settings.showroomName;
       const gasUrl = rawSettings.gasUrl || raw.sheetUrl || '';
 
+      const rawCompetitors = (raw.lists && Array.isArray(raw.lists.competitors) && raw.lists.competitors.length)
+        ? raw.lists.competitors
+        : (Array.isArray(raw.competitors) && raw.competitors.length ? raw.competitors : seed.lists.competitors);
       const rawSources = (raw.lists && Array.isArray(raw.lists.sources) && raw.lists.sources.length)
         ? raw.lists.sources
         : (Array.isArray(raw.sources) && raw.sources.length ? raw.sources : seed.lists.sources);
       const rawDses = (raw.lists && Array.isArray(raw.lists.dseNames) && raw.lists.dseNames.length)
         ? raw.lists.dseNames
         : (Array.isArray(raw.dses) && raw.dses.length ? raw.dses : seed.lists.dseNames);
+      const rawLostReasons = (raw.lists && Array.isArray(raw.lists.lostReasons) && raw.lists.lostReasons.length)
+        ? raw.lists.lostReasons
+        : (Array.isArray(raw.lostReasons) && raw.lostReasons.length ? raw.lostReasons : seed.lists.lostReasons);
       const rawVehicles = (raw.lists && Array.isArray(raw.lists.vehicles) && raw.lists.vehicles.length)
         ? raw.lists.vehicles
         : seed.lists.vehicles;
 
+      const rawCounterByMonth = (raw.counterByMonth && typeof raw.counterByMonth === 'object' && Object.keys(raw.counterByMonth).length)
+        ? raw.counterByMonth
+        : seed.counterByMonth;
+
       const merged = {
         version: 2,
         uiMode: UI_MODES.includes(raw.uiMode) ? raw.uiMode : 'classic',
+        marketShareBasis: raw.marketShareBasis === 'total' ? 'total' : 'finance',
         settings: Object.assign({}, seed.settings, rawSettings, { showroomName, gasUrl }),
+        counterByMonth: rawCounterByMonth,
         lists: {
+          competitors: rawCompetitors,
           sources: rawSources,
           dseNames: rawDses,
+          lostReasons: rawLostReasons,
           vehicles: rawVehicles
         },
         emiDefaults: Object.assign({}, getDefaultEmiConfig(), raw.emiDefaults || {}),
@@ -685,10 +721,8 @@
       if (!Array.isArray(merged.emiDefaults.selectedTenures) || !merged.emiDefaults.selectedTenures.length) {
         merged.emiDefaults.selectedTenures = ALL_TENURES.slice();
       }
-      // Migrate deprecated 'margin' BPI settlement to 'first_emi' (never deduct BPI from loan)
-      if (merged.emiDefaults.bpiSettlement !== 'capitalize' && merged.emiDefaults.bpiSettlement !== 'first_emi') {
-        merged.emiDefaults.bpiSettlement = 'first_emi';
-      }
+      // Strictly enforce Capitalise BPI (1st EMI option removed)
+      merged.emiDefaults.bpiSettlement = 'capitalize';
       return merged;
     }
 
@@ -704,13 +738,14 @@
       const normLogs = Array.isArray(item.logs)
         ? item.logs.map(lg => {
             if (!lg || typeof lg !== 'object') {
-              return { at: new Date().toISOString(), text: String(lg || '').trim() || 'Note logged' };
+              return { at: new Date().toISOString(), outcome: 'Note', text: String(lg || '').trim() || 'Note logged' };
             }
-            if (lg.at && lg.text) return lg;
-            const prefix = lg.outcome ? `${lg.outcome}: ` : '';
+            const outcome = String(lg.outcome || '').trim();
+            const text = String(lg.text || lg.remark || '').trim() || 'Update logged';
             return {
               at: lg.at || lg.time || new Date().toISOString(),
-              text: lg.text || `${prefix}${lg.remark || ''}`.trim() || 'Update logged'
+              outcome: outcome || 'Note',
+              text
             };
           })
         : [];
@@ -727,6 +762,8 @@
         source: String(item.source || 'Dealer Counter').trim(),
         refName: String(item.refName || item.ref || item.dse || 'Self').trim(),
         area: String(item.area || item.location || item.address || '').trim(),
+        competitor: matchedStage === 'Lost' ? String(item.competitor || '').trim() : '',
+        lostReason: matchedStage === 'Lost' ? String(item.lostReason || '').trim() : '',
         nextFollowUp: item.nextFollowUp || '',
         note: String(item.note || item.remarks || item.remark || '').trim(),
         createdAt: item.createdAt || item.updatedAt || new Date().toISOString(),
@@ -1201,20 +1238,11 @@
       const bpiPayable = Math.max(0, rawBpi);
       const bpiRebate = Math.max(0, -rawBpi);
 
-      // Normalize BPI settlement so BPI is NEVER deducted from loan amount or added to upfront margin
-      const bpiSettlement = cfg.bpiSettlement === 'capitalize' ? 'capitalize' : 'first_emi';
-
-      let emiPrincipal = loanAmount;
+      // Strictly capitalise Day-1 BPI into loan principal (never deduct from loan or add in 1st EMI)
+      const bpiSettlement = 'capitalize';
       const upfrontBpi = 0;
-      let firstEmiExtraBpi = 0;
-
-      if (cfg.bpiEnabled) {
-        if (bpiSettlement === 'capitalize') {
-          emiPrincipal = loanAmount + bpiPayable;
-        } else {
-          firstEmiExtraBpi = rawBpi;
-        }
-      }
+      const firstEmiExtraBpi = 0;
+      const emiPrincipal = (cfg.bpiEnabled && bpiPayable > 0) ? (loanAmount + bpiPayable) : loanAmount;
 
       // Only the 4 charges (Stamp Duty, Processing Fee, LCI, Other) are deducted from loan / paid with margin
       const totalDeductions = totalCharges;
@@ -1222,17 +1250,16 @@
       const baseMarginMoney = onRoadPrice > 0 ? Math.max(0, onRoadPrice - loanAmount) : 0;
       const totalUpfrontWithMargin = onRoadPrice > 0 ? (baseMarginMoney + totalCharges) : totalCharges;
 
-      // Calculate all 9 tenure plans (12 to 60 months)
+      // Calculate all 9 tenure plans (12 to 60 months) using capitalised principal
       const plans = ALL_TENURES.map((months) => {
         const res = calcMonthlyEmi(emiPrincipal, roi, months, rateType);
         const effIrr = rateType === 'flat' ? estimateEffectiveReducingRate(emiPrincipal, res.emi, months) : roi;
-        const firstEmiAdj = (cfg.bpiEnabled && bpiSettlement === 'first_emi') ? rawBpi : 0;
         return {
           months,
           emi: res.emi,
-          firstEmi: Math.max(0, res.emi + firstEmiExtraBpi),
-          totalPayment: res.totalPayment + firstEmiAdj,
-          totalInterest: res.totalInterest + firstEmiAdj,
+          firstEmi: res.emi,
+          totalPayment: res.totalPayment,
+          totalInterest: res.totalInterest,
           effectiveIrr: effIrr
         };
       });
@@ -1372,14 +1399,15 @@
           : 'border-l-4 border-l-slate-200';
 
       const cleanPhone = sanitizePhone(lead.phone);
-      const waHref = cleanPhone ? `https://wa.me/91${cleanPhone}` : '#';
       const telHref = cleanPhone ? `tel:${cleanPhone}` : '#';
-
-      const followUpHtml = (lead.nextFollowUp || lead.note)
+      const waHref = cleanPhone ? `https://wa.me/91${cleanPhone}` : '#';
+      const followUpHtml = (lead.stage === 'Lost' || lead.nextFollowUp || lead.note)
         ? `<div class="note-box rounded-xl bg-slate-50 border border-slate-100 px-3 py-2 space-y-0.5">
-            ${lead.nextFollowUp ? `<div class="text-xs font-semibold ${overdue ? 'text-rose-600' : dueToday ? 'text-amber-700' : 'text-slate-600'}">
-              ${overdue ? '⚠️ Overdue: ' : dueToday ? '⏰ Today: ' : '📅 Follow-up: '}${escapeHtml(formatFollowUpLabel(lead.nextFollowUp))}
-            </div>` : ''}
+            ${lead.stage === 'Lost'
+              ? `<div class="text-xs font-semibold text-rose-600">Lost to ${escapeHtml(lead.competitor || 'Unspecified')}${lead.lostReason ? ` (${escapeHtml(lead.lostReason)})` : ''}</div>`
+              : (lead.nextFollowUp ? `<div class="text-xs font-semibold ${overdue ? 'text-rose-600' : dueToday ? 'text-amber-700' : 'text-slate-600'}">
+                  ${overdue ? '⚠️ Overdue: ' : dueToday ? '⏰ Today: ' : '📅 Follow-up: '}${escapeHtml(formatFollowUpLabel(lead.nextFollowUp))}
+                </div>` : '')}
             ${lead.note ? `<div class="text-xs text-slate-700 leading-snug">${escapeHtml(lead.note)}</div>` : ''}
           </div>`
         : '';
@@ -1473,16 +1501,572 @@
     function quickSetStage(leadId, newStage) {
       const lead = appState.leads.find(l => l.id === leadId);
       if (!lead || lead.stage === newStage) return;
+      if (newStage === 'Lost') {
+        openLogModal(leadId, 'Lost');
+        return;
+      }
       lead.stage = newStage;
+      lead.competitor = '';
+      lead.lostReason = '';
       lead.logs = lead.logs || [];
-      lead.logs.unshift({ at: new Date().toISOString(), text: `Stage moved to ${newStage}` });
+      lead.logs.unshift({ at: new Date().toISOString(), outcome: 'Stage Update', text: `Stage moved to ${newStage}` });
       saveState();
       renderCurrentTab();
       showToast(`${lead.name} → ${newStage}`);
     }
 
     /* =====================================================================
-       8. TAB 1: CALL QUEUE (WITH INSTANT NAME / MOBILE SEARCH)
+       12. TAB 4: ANALYTICS, COMPETITOR SHARE, LEADERBOARD & EDITABLE LISTS
+       ===================================================================== */
+    function renderAnalyticsView() {
+      const container = document.getElementById('viewAnalytics');
+      const mk = currentMonthKey();
+      const cs = (appState.counterByMonth && appState.counterByMonth[mk]) || { total: 0, cash: 0, finance: 0, target: 20, workingDaysLeft: 10 };
+
+      const totalLeads = appState.leads.length;
+      const disbursedLeads = appState.leads.filter(l => l.stage === 'Disbursed' || l.stage === 'Delivered');
+      const deliveredCount = appState.leads.filter(l => l.stage === 'Delivered').length;
+      const disbursedVal = disbursedLeads.reduce((sum, l) => sum + (Number(l.loanAmount) || 0), 0);
+
+      const convPct = totalLeads ? ((disbursedLeads.length / totalLeads) * 100).toFixed(1) : '0.0';
+      const denom = appState.marketShareBasis === 'total' ? (Number(cs.total) || 0) : (Number(cs.finance) || 0);
+      const basisName = appState.marketShareBasis === 'total' ? 'Total Dealer Sales' : 'Finance-only Sales';
+      const mSharePct = denom > 0 ? ((disbursedLeads.length / denom) * 100).toFixed(1) : '0.0';
+
+      const target = Math.max(1, Number(cs.target) || 1);
+      const daysLeft = Math.max(1, Number(cs.workingDaysLeft) || 1);
+      const rem = Math.max(0, target - disbursedLeads.length);
+      const runRate = (rem / daysLeft).toFixed(1);
+
+      // Competitor Market Share Chart
+      const lostLeads = appState.leads.filter(l => l.stage === 'Lost');
+      const compMap = {};
+      (appState.lists.competitors || []).forEach(c => { compMap[c] = 0; });
+      lostLeads.forEach(l => {
+        const key = l.competitor || 'Unspecified';
+        compMap[key] = (compMap[key] || 0) + 1;
+      });
+      const compRows = Object.entries(compMap).filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1]);
+
+      // DSE / Salesperson Leaderboard
+      const dseMap = {};
+      (appState.lists.dseNames || []).forEach(d => { dseMap[d] = { total: 0, disb: 0 }; });
+      appState.leads.forEach(l => {
+        const key = (l.refName || 'Unassigned').trim();
+        if (!dseMap[key]) dseMap[key] = { total: 0, disb: 0 };
+        dseMap[key].total++;
+        if (l.stage === 'Disbursed' || l.stage === 'Delivered') dseMap[key].disb++;
+      });
+      const dseRows = Object.entries(dseMap).sort((a, b) => b[1].disb - a[1].disb || b[1].total - a[1].total);
+
+      container.innerHTML = `
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 class="text-xl font-extrabold tracking-tight text-slate-900">Analytics &amp; Business Insights</h2>
+            <p class="text-xs text-slate-500">Live MTD performance, competitor market share, DSE leaderboard &amp; editable lists.</p>
+          </div>
+          <span class="self-start px-3 py-1 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">Basis: ${escapeHtml(basisName)}</span>
+        </div>
+
+        <!-- Top 4 KPI Cards -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">MTD Disbursed</div>
+            <div class="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">${disbursedLeads.length}</div>
+            <div class="text-xs font-semibold text-emerald-600 mt-1 tabular-nums">${formatCompactINR(disbursedVal)} • ${deliveredCount} Delivered</div>
+          </div>
+          <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Lead Conversion %</div>
+            <div class="text-2xl sm:text-3xl font-extrabold text-indigo-600 mt-1 tabular-nums">${convPct}%</div>
+            <div class="text-xs font-medium text-slate-500 mt-1 tabular-nums">${disbursedLeads.length} / ${totalLeads} Total Leads</div>
+          </div>
+          <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Market Share %</div>
+            <div class="text-2xl sm:text-3xl font-extrabold text-emerald-600 mt-1 tabular-nums">${mSharePct}%</div>
+            <div class="text-xs font-medium text-slate-500 mt-1 tabular-nums">of ${denom} ${escapeHtml(basisName)}</div>
+          </div>
+          <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Target Pace / Run-Rate</div>
+            <div class="text-2xl sm:text-3xl font-extrabold text-amber-600 mt-1 tabular-nums">${rem === 0 ? 'Done!' : runRate}</div>
+            <div class="text-xs font-medium text-slate-500 mt-1 tabular-nums">${rem === 0 ? `Target met (${disbursedLeads.length}/${target})` : `cases/day (${rem} left • ${daysLeft}d)`}</div>
+          </div>
+        </div>
+
+        <!-- Charts & Leaderboard Row -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <!-- Competitor Market Share -->
+          <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-bold text-slate-900">Competitor Market Share</h3>
+                <p class="text-xs text-slate-500">Distribution of Lost leads across competitors</p>
+              </div>
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 shrink-0">${lostLeads.length} Lost</span>
+            </div>
+            <div class="space-y-3">
+              ${compRows.length
+                ? compRows.map(([name, count]) => {
+                    const pct = Math.round((count / lostLeads.length) * 100);
+                    return `
+                      <div class="space-y-1">
+                        <div class="flex justify-between text-xs">
+                          <span class="font-bold text-slate-800">${escapeHtml(name)}</span>
+                          <span class="font-semibold text-slate-600 tabular-nums">${count} (${pct}%)</span>
+                        </div>
+                        <div class="w-full h-3 rounded-full bg-slate-100 overflow-hidden">
+                          <div class="h-full rounded-full bg-rose-500 transition-all duration-300" style="width:${pct}%"></div>
+                        </div>
+                      </div>`;
+                  }).join('')
+                : `<p class="text-xs text-slate-400 text-center py-4">No lost cases tagged yet.</p>`}
+            </div>
+          </div>
+
+          <!-- DSE / Salesperson Leaderboard -->
+          <div class="app-card bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="p-4 border-b border-slate-100">
+              <h3 class="text-sm font-bold text-slate-900">DSE / Salesperson Leaderboard</h3>
+              <p class="text-xs text-slate-500">Total Leads, Disbursed &amp; Conversion % per DSE</p>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr class="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500 font-bold">
+                    <th class="py-2.5 px-4">DSE / Name</th>
+                    <th class="py-2.5 px-3 text-center">Leads</th>
+                    <th class="py-2.5 px-3 text-center">Disbursed</th>
+                    <th class="py-2.5 px-4 text-right">Conv %</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${dseRows.map(([name, st]) => {
+                    const pct = st.total ? ((st.disb / st.total) * 100).toFixed(0) : 0;
+                    return `
+                      <tr>
+                        <td class="py-2.5 px-4 font-bold text-slate-900">${escapeHtml(name)}</td>
+                        <td class="py-2.5 px-3 text-center font-semibold text-slate-700 tabular-nums">${st.total}</td>
+                        <td class="py-2.5 px-3 text-center font-bold text-emerald-600 tabular-nums">${st.disb}</td>
+                        <td class="py-2.5 px-4 text-right font-bold text-indigo-700 tabular-nums">${pct}%</td>
+                      </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Editable Lists Management -->
+        <div class="space-y-3 pt-1">
+          <div>
+            <h3 class="text-base font-bold text-slate-900">Editable Lists Management</h3>
+            <p class="text-xs text-slate-500">Add, rename inline, or delete items. Changes instantly update all dropdowns, filters, charts &amp; existing leads.</p>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <!-- Competitors -->
+            <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+              <h4 class="text-sm font-bold text-slate-900 flex items-center justify-between">
+                <span>Competitors</span>
+                <span id="countCompetitors" class="text-[11px] font-semibold text-slate-500">0</span>
+              </h4>
+              <div class="flex gap-2">
+                <input id="addCompetitorInput" type="text" onkeydown="if(event.key==='Enter')addManagedItem('competitors','addCompetitorInput')" placeholder="Add competitor (e.g. Hero FinCorp)" class="app-input flex-1 px-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:outline-none focus:border-indigo-500" />
+                <button type="button" onclick="addManagedItem('competitors','addCompetitorInput')" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0">Add</button>
+              </div>
+              <div id="listCompetitors" class="space-y-1.5 max-h-56 overflow-y-auto pr-1"></div>
+            </div>
+
+            <!-- Salespersons / DSEs -->
+            <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+              <h4 class="text-sm font-bold text-slate-900 flex items-center justify-between">
+                <span>Salespersons / DSEs</span>
+                <span id="countDses" class="text-[11px] font-semibold text-slate-500">0</span>
+              </h4>
+              <div class="flex gap-2">
+                <input id="addDseInput" type="text" onkeydown="if(event.key==='Enter')addManagedItem('dseNames','addDseInput')" placeholder="Add DSE / broker name" class="app-input flex-1 px-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:outline-none focus:border-indigo-500" />
+                <button type="button" onclick="addManagedItem('dseNames','addDseInput')" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0">Add</button>
+              </div>
+              <div id="listDses" class="space-y-1.5 max-h-56 overflow-y-auto pr-1"></div>
+            </div>
+
+            <!-- Lead Sources -->
+            <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+              <h4 class="text-sm font-bold text-slate-900 flex items-center justify-between">
+                <span>Lead Sources</span>
+                <span id="countSources" class="text-[11px] font-semibold text-slate-500">0</span>
+              </h4>
+              <div class="flex gap-2">
+                <input id="addSourceInput" type="text" onkeydown="if(event.key==='Enter')addManagedItem('sources','addSourceInput')" placeholder="Add lead source" class="app-input flex-1 px-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:outline-none focus:border-indigo-500" />
+                <button type="button" onclick="addManagedItem('sources','addSourceInput')" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0">Add</button>
+              </div>
+              <div id="listSources" class="space-y-1.5 max-h-56 overflow-y-auto pr-1"></div>
+            </div>
+
+            <!-- Lost Reasons -->
+            <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+              <h4 class="text-sm font-bold text-slate-900 flex items-center justify-between">
+                <span>Lost Reasons</span>
+                <span id="countLostReasons" class="text-[11px] font-semibold text-slate-500">0</span>
+              </h4>
+              <div class="flex gap-2">
+                <input id="addReasonInput" type="text" onkeydown="if(event.key==='Enter')addManagedItem('lostReasons','addReasonInput')" placeholder="Add lost reason" class="app-input flex-1 px-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:outline-none focus:border-indigo-500" />
+                <button type="button" onclick="addManagedItem('lostReasons','addReasonInput')" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0">Add</button>
+              </div>
+              <div id="listLostReasons" class="space-y-1.5 max-h-56 overflow-y-auto pr-1"></div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      renderEditableLists();
+    }
+
+    function renderEditableList(listKey, containerId, countId) {
+      const arr = (appState.lists && appState.lists[listKey]) || [];
+      const cntEl = document.getElementById(countId);
+      const listEl = document.getElementById(containerId);
+      if (cntEl) cntEl.textContent = `${arr.length} items`;
+      if (!listEl) return;
+      listEl.innerHTML = arr.map((item, idx) => `
+        <div class="app-subtle-box flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
+          <input type="text" value="${escapeHtml(item)}" onchange="renameManagedItem('${listKey}', ${idx}, this.value)" class="flex-1 bg-transparent text-xs font-semibold text-slate-800 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 rounded px-1.5 py-0.5" />
+          <button type="button" onclick="deleteManagedItem('${listKey}', ${idx})" class="text-slate-400 hover:text-rose-600 text-xs font-bold px-1.5" title="Delete">✕</button>
+        </div>
+      `).join('');
+    }
+
+    function renderEditableLists() {
+      renderEditableList('competitors', 'listCompetitors', 'countCompetitors');
+      renderEditableList('dseNames', 'listDses', 'countDses');
+      renderEditableList('sources', 'listSources', 'countSources');
+      renderEditableList('lostReasons', 'listLostReasons', 'countLostReasons');
+    }
+
+    function addManagedItem(listKey, inputId) {
+      const inp = document.getElementById(inputId);
+      if (!inp) return;
+      const val = inp.value.trim();
+      if (!val) return;
+      appState.lists[listKey] = appState.lists[listKey] || [];
+      if (appState.lists[listKey].includes(val)) {
+        showToast('Item already exists.');
+        return;
+      }
+      appState.lists[listKey].push(val);
+      inp.value = '';
+      saveState();
+      renderAnalyticsView();
+      showToast(`Added "${val}".`);
+    }
+
+    function renameManagedItem(listKey, idx, newVal) {
+      const clean = String(newVal || '').trim();
+      if (!clean) {
+        renderEditableLists();
+        return;
+      }
+      const oldVal = appState.lists[listKey][idx];
+      if (oldVal === clean) return;
+      appState.lists[listKey][idx] = clean;
+
+      // Sync existing lead references so charts & dropdowns stay consistent
+      if (listKey === 'competitors') appState.leads.forEach(l => { if (l.competitor === oldVal) l.competitor = clean; });
+      if (listKey === 'dseNames') appState.leads.forEach(l => { if (l.refName === oldVal) l.refName = clean; });
+      if (listKey === 'sources') appState.leads.forEach(l => { if (l.source === oldVal) l.source = clean; });
+      if (listKey === 'lostReasons') appState.leads.forEach(l => { if (l.lostReason === oldVal) l.lostReason = clean; });
+
+      saveState();
+      renderAnalyticsView();
+      showToast(`Renamed "${oldVal}" → "${clean}".`);
+    }
+
+    function deleteManagedItem(listKey, idx) {
+      const removed = appState.lists[listKey][idx];
+      appState.lists[listKey].splice(idx, 1);
+      saveState();
+      renderAnalyticsView();
+      showToast(`Deleted "${removed}".`);
+    }
+
+    /* =====================================================================
+       13. TAB 5: DEALER COUNTER SALES, EXCEL (.XLSX) SYNC, SETTINGS & BACKUP
+       ===================================================================== */
+    function renderCounterView() {
+      const container = document.getElementById('viewCounter');
+      if (!selectedCounterMonth) selectedCounterMonth = currentMonthKey();
+      const usedBytes = getLocalStorageUsageBytes();
+      const usedMB = (usedBytes / (1024 * 1024)).toFixed(2);
+      const pctUsed = Math.min(100, Math.round((usedBytes / (5 * 1024 * 1024)) * 100));
+
+      container.innerHTML = `
+        <div>
+          <h2 class="text-xl font-extrabold tracking-tight text-slate-900">Counter &amp; Excel Sync</h2>
+          <p class="text-xs text-slate-500">Manage monthly dealer counter sales, Excel backups, quote branding &amp; device storage.</p>
+        </div>
+
+        <!-- Restored Monthly Dealer Counter Sales Tracker -->
+        <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3.5">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <h3 class="text-base font-bold text-slate-900">Dealer Counter Sales</h3>
+              <p class="text-xs text-slate-500">Manage showroom name, monthly retail figures &amp; targets.</p>
+            </div>
+            <input id="counterMonth" type="month" value="${escapeHtml(selectedCounterMonth)}" onchange="loadCounterMonthForm()" class="app-input px-2.5 py-1 text-xs font-semibold rounded-lg border border-slate-200 bg-slate-50 focus:outline-none focus:border-indigo-500 shrink-0" />
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Dealer / Showroom Name</label>
+            <input id="counterDealerName" type="text" value="${escapeHtml(appState.settings.showroomName)}" class="app-input w-full px-3 py-2 text-sm font-medium rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500" />
+          </div>
+
+          <div class="grid grid-cols-3 gap-2.5">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Total Sales</label>
+              <input id="counterTotal" type="number" min="0" inputmode="numeric" oninput="autoCalcFinanceSales()" class="app-input w-full px-3 py-2 text-sm font-bold rounded-xl border border-slate-200 tabular-nums focus:outline-none focus:border-indigo-500" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Cash Sales</label>
+              <input id="counterCash" type="number" min="0" inputmode="numeric" oninput="autoCalcFinanceSales()" class="app-input w-full px-3 py-2 text-sm font-bold rounded-xl border border-slate-200 tabular-nums focus:outline-none focus:border-indigo-500" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Finance Sales</label>
+              <input id="counterFinance" type="number" min="0" inputmode="numeric" class="app-input w-full px-3 py-2 text-sm font-bold rounded-xl border border-indigo-200 bg-indigo-50/40 text-indigo-800 tabular-nums focus:outline-none focus:border-indigo-500" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Monthly Target (Cases)</label>
+              <input id="counterTarget" type="number" min="1" inputmode="numeric" class="app-input w-full px-3 py-2 text-sm font-bold rounded-xl border border-slate-200 tabular-nums focus:outline-none focus:border-indigo-500" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Working Days Left</label>
+              <input id="counterWorkingDays" type="number" min="1" max="31" inputmode="numeric" class="app-input w-full px-3 py-2 text-sm font-bold rounded-xl border border-slate-200 tabular-nums focus:outline-none focus:border-indigo-500" />
+            </div>
+          </div>
+
+          <!-- Market Share Basis Toggle -->
+          <div class="app-subtle-box p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <div class="text-xs font-bold text-slate-800">Market Share Basis</div>
+              <div class="text-[11px] text-slate-500">Denominator used in Analytics</div>
+            </div>
+            <div class="inline-flex bg-white p-1 rounded-lg border border-slate-200 text-xs font-semibold self-start sm:self-auto">
+              <button type="button" id="basisFinanceBtn" onclick="setMarketShareBasis('finance')" class="px-2.5 py-1 rounded-md transition">Finance-only Sales</button>
+              <button type="button" id="basisTotalBtn" onclick="setMarketShareBasis('total')" class="px-2.5 py-1 rounded-md transition">Total Dealer Sales</button>
+            </div>
+          </div>
+
+          <button type="button" onclick="saveCounterSettings()" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition">
+            Save Counter &amp; Profile
+          </button>
+        </div>
+
+        <!-- Excel (.xlsx) & CSV Sync Card -->
+        <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-extrabold text-slate-900">📊 Excel (.xlsx) &amp; CSV Sync</h3>
+              <p class="text-[11px] text-slate-500">Multi-tab workbook: Leads, MonthlyCounter, CounterSales &amp; Lists.</p>
+            </div>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Recommended</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" onclick="exportExcelWorkbook(false)"
+              class="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition active:scale-95">
+              ⬇️ Download Excel (.xlsx)
+            </button>
+            <button type="button" onclick="exportExcelWorkbook(true)"
+              class="py-2.5 px-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-sm transition active:scale-95">
+              📤 Send to Drive / WA
+            </button>
+            <button type="button" onclick="triggerExcelImport('merge')"
+              class="py-2.5 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition active:scale-95">
+              📥 Import Excel (Merge)
+            </button>
+            <button type="button" onclick="triggerExcelImport('replace')"
+              class="py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold transition active:scale-95">
+              🔄 Import (Replace All)
+            </button>
+          </div>
+          <div class="flex flex-wrap gap-2 pt-0.5">
+            <button type="button" onclick="downloadBlankTemplate()" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold border border-slate-200">Blank Excel Template</button>
+            <button type="button" onclick="exportJsonBackup()" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold border border-slate-200">Backup JSON</button>
+            <button type="button" onclick="document.getElementById('jsonImportInput').click()" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold border border-slate-200">Restore JSON</button>
+          </div>
+        </div>
+
+        <!-- Quotation Branding Details -->
+        <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+          <h3 class="text-sm font-extrabold text-slate-900">🏪 Quotation Branding Details</h3>
+          <form onsubmit="saveShowroomSettings(event)" class="space-y-2.5">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Executive / Finance Desk</label>
+                <input name="executiveName" value="${escapeHtml(appState.settings.executiveName)}" class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Contact Mobile</label>
+                <input name="showroomPhone" type="tel" inputmode="tel" value="${escapeHtml(appState.settings.showroomPhone)}" class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-sm tabular-nums" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Address / City</label>
+              <input name="showroomAddress" value="${escapeHtml(appState.settings.showroomAddress)}" class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Quotation Footer Disclaimer</label>
+              <textarea name="quoteDisclaimer" rows="2" class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-xs">${escapeHtml(appState.settings.quoteDisclaimer)}</textarea>
+            </div>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-sm">Save Quote Branding</button>
+          </form>
+        </div>
+
+        <!-- Quick Vehicle List (Competitors/DSEs/Sources/Lost Reasons live in Analytics) -->
+        <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+          <h3 class="text-sm font-extrabold text-slate-900">🏍️ Quick Vehicle List (Comma Separated)</h3>
+          <p class="text-[11px] text-slate-500">Competitors, DSEs, Sources &amp; Lost Reasons are managed inline inside the <strong>Analytics</strong> tab.</p>
+          <form onsubmit="saveListsForm(event)" class="space-y-2.5">
+            <input name="vehicles" value="${escapeHtml((appState.lists.vehicles || []).join(', '))}" class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+            <button type="submit" class="px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold">Save Vehicle List</button>
+          </form>
+        </div>
+
+        <!-- Storage Usage Meter -->
+        <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2">
+          <div class="flex justify-between items-center text-xs">
+            <span class="font-bold text-slate-900">💾 Text Data Storage (localStorage)</span>
+            <span class="font-bold tabular-nums ${pctUsed > 80 ? 'text-rose-600' : 'text-emerald-700'}">${usedMB} MB / 5.00 MB (${pctUsed}%)</span>
+          </div>
+          <div class="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
+            <div class="h-full rounded-full ${pctUsed > 80 ? 'bg-rose-500' : 'bg-emerald-500'}" style="width:${Math.max(2, pctUsed)}%"></div>
+          </div>
+          <p class="text-[11px] text-slate-500">Gallery photos &amp; PDFs live in IndexedDB (separate from this 5 MB cap).</p>
+        </div>
+
+        <!-- Collapsible Individual Counter Sales Log (preserves any older entries safely) -->
+        <details class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <summary class="text-xs font-bold text-slate-700 cursor-pointer select-none">🧾 Optional: Individual Counter Entries (${(appState.counterSales || []).length})</summary>
+          <div class="pt-3 space-y-2">
+            <div class="flex justify-end">
+              <button type="button" onclick="openCounterSaleModal()" class="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold">+ Add Entry</button>
+            </div>
+            ${(appState.counterSales || []).length ? appState.counterSales.map(cs => `
+              <div class="app-subtle-box rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                <div class="min-w-0">
+                  <div class="font-bold text-slate-900 truncate">${escapeHtml(cs.customer)} — ${escapeHtml(cs.vehicle)}</div>
+                  <div class="text-slate-500">${escapeHtml(cs.date || '')} • ${escapeHtml(cs.execName || '')} ${cs.financer ? '• ' + escapeHtml(cs.financer) : ''}</div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <span class="font-extrabold text-emerald-600 tabular-nums">${formatCompactINR(cs.loanAmount)}</span>
+                  <button type="button" onclick="deleteCounterSale('${escapeHtml(cs.id)}')" class="text-rose-500 font-bold px-1">×</button>
+                </div>
+              </div>`).join('') : '<p class="text-xs text-slate-500">No individual entries yet.</p>'}
+          </div>
+        </details>
+
+        <!-- Optional Collapsible Google Sheets Sync Drawer -->
+        <details class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <summary class="text-xs font-bold text-slate-700 cursor-pointer select-none">⚙️ Optional — Advanced: Google Sheets Web App URL</summary>
+          <div class="pt-3 space-y-2">
+            <p class="text-[11px] text-slate-500">You can ignore this completely and use Excel Sync above.</p>
+            <input id="gasUrlInput" type="url" value="${escapeHtml(appState.settings.gasUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+            <div class="flex gap-2">
+              <button type="button" onclick="saveGasUrl()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-bold">Save URL</button>
+              <button type="button" onclick="pushToGas()" class="px-3 py-1.5 rounded-lg bg-sky-50 text-sky-700 border border-sky-200 text-xs font-bold">Push Now</button>
+            </div>
+          </div>
+        </details>
+
+        <!-- Reset Demo Data -->
+        <div class="text-center pt-1">
+          <button type="button" onclick="confirmResetDemo()" class="text-xs font-semibold text-rose-600 hover:underline">Reset App to Fresh Demo Data</button>
+        </div>
+      `;
+
+      loadCounterMonthForm();
+      updateBasisToggleUI();
+    }
+
+    function loadCounterMonthForm() {
+      const mInput = document.getElementById('counterMonth');
+      const mk = (mInput && mInput.value) ? mInput.value : currentMonthKey();
+      selectedCounterMonth = mk;
+      const data = (appState.counterByMonth && appState.counterByMonth[mk]) || { total: 0, cash: 0, finance: 0, target: 20, workingDaysLeft: 10 };
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+      setVal('counterTotal', data.total);
+      setVal('counterCash', data.cash);
+      setVal('counterFinance', data.finance);
+      setVal('counterTarget', data.target);
+      setVal('counterWorkingDays', data.workingDaysLeft);
+    }
+
+    function autoCalcFinanceSales() {
+      const total = parseInt(document.getElementById('counterTotal')?.value, 10) || 0;
+      const cash = parseInt(document.getElementById('counterCash')?.value, 10) || 0;
+      const finEl = document.getElementById('counterFinance');
+      if (finEl) finEl.value = Math.max(0, total - cash);
+    }
+
+    function setMarketShareBasis(basis) {
+      appState.marketShareBasis = basis === 'total' ? 'total' : 'finance';
+      saveState();
+      updateBasisToggleUI();
+      showToast(`Basis updated: ${appState.marketShareBasis === 'total' ? 'Total Dealer Sales' : 'Finance-only Sales'}`);
+    }
+
+    function updateBasisToggleUI() {
+      const isFin = appState.marketShareBasis !== 'total';
+      const finBtn = document.getElementById('basisFinanceBtn');
+      const totBtn = document.getElementById('basisTotalBtn');
+      if (finBtn) finBtn.className = isFin ? 'px-2.5 py-1 rounded-md transition bg-indigo-600 text-white' : 'px-2.5 py-1 rounded-md transition text-slate-600';
+      if (totBtn) totBtn.className = !isFin ? 'px-2.5 py-1 rounded-md transition bg-indigo-600 text-white' : 'px-2.5 py-1 rounded-md transition text-slate-600';
+    }
+
+    function saveCounterSettings() {
+      const dName = (document.getElementById('counterDealerName')?.value || '').trim();
+      if (dName) appState.settings.showroomName = dName;
+      const mk = document.getElementById('counterMonth')?.value || currentMonthKey();
+      selectedCounterMonth = mk;
+      appState.counterByMonth = appState.counterByMonth || {};
+      appState.counterByMonth[mk] = {
+        total: Math.max(0, parseInt(document.getElementById('counterTotal')?.value, 10) || 0),
+        cash: Math.max(0, parseInt(document.getElementById('counterCash')?.value, 10) || 0),
+        finance: Math.max(0, parseInt(document.getElementById('counterFinance')?.value, 10) || 0),
+        target: Math.max(1, parseInt(document.getElementById('counterTarget')?.value, 10) || 1),
+        workingDaysLeft: Math.max(1, parseInt(document.getElementById('counterWorkingDays')?.value, 10) || 1)
+      };
+      saveState();
+      applyUiMode();
+      showToast('Counter & dealer settings saved.');
+    }
+
+    function saveShowroomSettings(ev) {
+      ev.preventDefault();
+      const f = ev.target;
+      if (f.showroomName && f.showroomName.value.trim()) {
+        appState.settings.showroomName = f.showroomName.value.trim();
+      }
+      appState.settings.executiveName = f.executiveName.value.trim();
+      appState.settings.showroomPhone = sanitizePhone(f.showroomPhone.value);
+      appState.settings.showroomAddress = f.showroomAddress.value.trim();
+      appState.settings.quoteDisclaimer = f.quoteDisclaimer.value.trim();
+      saveState();
+      applyUiMode();
+      showToast('Quote branding saved!');
+    }
+
+    function saveListsForm(ev) {
+      ev.preventDefault();
+      const parse = (s) => s.split(',').map(x => x.trim()).filter(Boolean);
+      if (ev.target.dseNames) appState.lists.dseNames = parse(ev.target.dseNames.value);
+      if (ev.target.sources) appState.lists.sources = parse(ev.target.sources.value);
+      if (ev.target.vehicles) appState.lists.vehicles = parse(ev.target.vehicles.value);
+      saveState();
+      showToast('Vehicle list updated!');
+    }
+
+    /* =====================================================================
+       8. TAB 1: CALL QUEUE (Overdue -> Today's Due -> Hot Only -> All Active)
        ===================================================================== */
     function renderQueueView() {
       const container = document.getElementById('viewQueue');
@@ -1490,16 +2074,19 @@
       const overdueList = activeLeads.filter(isOverdue);
       const todayList = activeLeads.filter(isDueToday);
       const hotList = activeLeads.filter(l => l.warmth === 'Hot');
+      const hasSearch = String(queueSearch || '').trim().length > 0;
 
-      let filtered = [];
-      const hasSearch = queueSearch.trim().length > 0;
+      let filtered;
       if (hasSearch) {
         filtered = appState.leads.filter(l => matchesSearch(l, queueSearch));
+      } else if (queueFilter === 'overdue') {
+        filtered = overdueList;
+      } else if (queueFilter === 'today') {
+        filtered = todayList;
+      } else if (queueFilter === 'hot') {
+        filtered = hotList;
       } else {
-        if (queueFilter === 'overdue') filtered = overdueList;
-        else if (queueFilter === 'today') filtered = todayList;
-        else if (queueFilter === 'hot') filtered = hotList;
-        else filtered = activeLeads;
+        filtered = activeLeads;
       }
 
       filtered = filtered.slice().sort((a, b) => {
@@ -2023,310 +2610,8 @@
     }
 
     /* =====================================================================
-       12. TAB 4: ANALYTICS & DSE LEADERBOARD
+       COUNTER SALES LOG & OPTIONAL GOOGLE SHEETS HELPERS
        ===================================================================== */
-    function renderAnalyticsView() {
-      const container = document.getElementById('viewAnalytics');
-      const leads = appState.leads;
-      const active = leads.filter(l => ACTIVE_STAGES.includes(l.stage));
-      const sanctioned = leads.filter(l => l.stage === 'Sanctioned' || l.stage === 'Booked');
-      const disbursed = leads.filter(l => l.stage === 'Disbursed' || l.stage === 'Delivered');
-      const lost = leads.filter(l => l.stage === 'Lost');
-
-      const scoped = analyticsBasis === 'disbursed' ? disbursed
-        : analyticsBasis === 'active' ? active : leads;
-      const totalVolume = scoped.reduce((sum, l) => sum + (Number(l.loanAmount) || 0), 0);
-      const disbursedVolume = disbursed.reduce((sum, l) => sum + (Number(l.loanAmount) || 0), 0);
-      const convRate = leads.length ? Math.round((disbursed.length / leads.length) * 100) : 0;
-
-      const refMap = {};
-      scoped.forEach(l => {
-        const key = (l.refName || 'Self').trim();
-        if (!refMap[key]) refMap[key] = { name: key, count: 0, disb: 0, volume: 0 };
-        refMap[key].count++;
-        refMap[key].volume += Number(l.loanAmount) || 0;
-        if (l.stage === 'Disbursed' || l.stage === 'Delivered') refMap[key].disb++;
-      });
-      const leaders = Object.values(refMap).sort((a, b) => b.volume - a.volume);
-      const maxVol = Math.max(1, ...leaders.map(x => x.volume));
-
-      const srcMap = {};
-      scoped.forEach(l => {
-        const key = (l.source || 'Other').trim();
-        srcMap[key] = (srcMap[key] || 0) + 1;
-      });
-      const srcRows = Object.entries(srcMap).sort((a, b) => b[1] - a[1]);
-
-      const counterTotal = (appState.counterSales || []).reduce((s, c) => s + (Number(c.loanAmount) || 0), 0);
-
-      container.innerHTML = `
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 class="text-xl font-extrabold tracking-tight text-slate-900">Analytics &amp; Insights</h2>
-            <p class="text-xs text-slate-500">Live MTD performance &amp; DSE leaderboard</p>
-          </div>
-          <select onchange="analyticsBasis=this.value;renderAnalyticsView()" class="app-input px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold shadow-sm">
-            <option value="all" ${analyticsBasis === 'all' ? 'selected' : ''}>Basis: All Leads</option>
-            <option value="disbursed" ${analyticsBasis === 'disbursed' ? 'selected' : ''}>Basis: Disbursed</option>
-            <option value="active" ${analyticsBasis === 'active' ? 'selected' : ''}>Basis: Active Pipeline</option>
-          </select>
-        </div>
-
-        <!-- KPI Grid -->
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div class="app-card bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm">
-            <div class="text-[11px] font-semibold text-slate-500">Finance Volume</div>
-            <div class="text-lg font-extrabold text-indigo-600 tabular-nums mt-0.5">${formatCompactINR(totalVolume)}</div>
-            <div class="text-[10px] text-slate-400">${scoped.length} lead${scoped.length === 1 ? '' : 's'}</div>
-          </div>
-          <div class="app-card bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm">
-            <div class="text-[11px] font-semibold text-slate-500">Disbursed / Del.</div>
-            <div class="text-lg font-extrabold text-emerald-600 tabular-nums mt-0.5">${disbursed.length}</div>
-            <div class="text-[10px] text-slate-400">${formatCompactINR(disbursedVolume)}</div>
-          </div>
-          <div class="app-card bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm">
-            <div class="text-[11px] font-semibold text-slate-500">Sanction / Booked</div>
-            <div class="text-lg font-extrabold text-purple-600 tabular-nums mt-0.5">${sanctioned.length}</div>
-            <div class="text-[10px] text-slate-400">${active.length} total active</div>
-          </div>
-          <div class="app-card bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm">
-            <div class="text-[11px] font-semibold text-slate-500">Conversion Rate</div>
-            <div class="text-lg font-extrabold text-slate-900 tabular-nums mt-0.5">${convRate}%</div>
-            <div class="text-[10px] text-rose-500">${lost.length} lost</div>
-          </div>
-        </div>
-
-        <!-- Stage Funnel -->
-        <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
-          <h3 class="text-sm font-bold text-slate-900">Stage Pipeline</h3>
-          <div class="space-y-2">
-            ${STAGES.map(st => {
-              const cnt = leads.filter(l => l.stage === st).length;
-              const pct = leads.length ? Math.round((cnt / leads.length) * 100) : 0;
-              return `<div class="space-y-1">
-                <div class="flex justify-between text-xs">
-                  <span class="font-semibold text-slate-700">${st}</span>
-                  <span class="font-bold text-slate-900 tabular-nums">${cnt} (${pct}%)</span>
-                </div>
-                <div class="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                  <div class="h-full rounded-full ${st === 'Lost' ? 'bg-rose-400' : (st === 'Disbursed' || st === 'Delivered') ? 'bg-emerald-500' : 'bg-indigo-500'}" style="width:${pct}%"></div>
-                </div>
-              </div>`;
-            }).join('')}
-          </div>
-        </div>
-
-        <!-- DSE / Ref Leaderboard -->
-        <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
-          <h3 class="text-sm font-bold text-slate-900">DSE / Reference Leaderboard</h3>
-          <div class="space-y-2.5">
-            ${leaders.length ? leaders.map((d, idx) => `
-              <div class="space-y-1">
-                <div class="flex items-center justify-between text-xs gap-2">
-                  <span class="font-bold text-slate-800">${idx + 1}. ${escapeHtml(d.name)} <span class="text-slate-400 font-normal">(${d.count} leads • ${d.disb} done)</span></span>
-                  <span class="font-extrabold text-indigo-600 tabular-nums">${formatCompactINR(d.volume)}</span>
-                </div>
-                <div class="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                  <div class="h-full rounded-full bg-gradient-to-r from-indigo-500 to-sky-500" style="width:${Math.round((d.volume / maxVol) * 100)}%"></div>
-                </div>
-              </div>`).join('') : '<p class="text-xs text-slate-500">No leads yet.</p>'}
-          </div>
-        </div>
-
-        <!-- Source + Counter Sales Summary -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2">
-            <h3 class="text-sm font-bold text-slate-900">Leads by Source</h3>
-            ${srcRows.length ? srcRows.map(([k, v]) => `
-              <div class="flex justify-between text-xs py-1 border-b border-slate-100 last:border-0">
-                <span class="text-slate-700 font-medium">${escapeHtml(k)}</span>
-                <span class="font-bold text-slate-900 tabular-nums">${v}</span>
-              </div>`).join('') : '<p class="text-xs text-slate-500">No data.</p>'}
-          </div>
-          <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-1.5">
-            <h3 class="text-sm font-bold text-slate-900">Counter Sales Register</h3>
-            <div class="text-2xl font-extrabold text-emerald-600 tabular-nums">${formatCompactINR(counterTotal)}</div>
-            <p class="text-xs text-slate-500">${(appState.counterSales || []).length} recorded counter entry/entries. Manage entries inside the <strong>Counter</strong> tab.</p>
-          </div>
-        </div>
-      `;
-    }
-
-    /* =====================================================================
-       13. TAB 5: COUNTER, EXCEL (.XLSX) SYNC, SETTINGS & BACKUP
-       ===================================================================== */
-    function renderCounterView() {
-      const container = document.getElementById('viewCounter');
-      const usedBytes = getLocalStorageUsageBytes();
-      const usedMB = (usedBytes / (1024 * 1024)).toFixed(2);
-      const pctUsed = Math.min(100, Math.round((usedBytes / (5 * 1024 * 1024)) * 100));
-
-      container.innerHTML = `
-        <div>
-          <h2 class="text-xl font-extrabold tracking-tight text-slate-900">Counter &amp; Excel Sync</h2>
-          <p class="text-xs text-slate-500">Manage Excel backups, showroom branding, counter sales &amp; device storage.</p>
-        </div>
-
-        <!-- Excel (.xlsx) & CSV Sync Card -->
-        <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
-          <div class="flex items-center justify-between gap-2">
-            <div>
-              <h3 class="text-sm font-extrabold text-slate-900">📊 Excel (.xlsx) &amp; CSV Sync</h3>
-              <p class="text-[11px] text-slate-500">Multi-tab workbook: Leads, CounterSales &amp; Lists. Zero coding needed.</p>
-            </div>
-            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Recommended</span>
-          </div>
-          <div class="grid grid-cols-2 gap-2">
-            <button type="button" onclick="exportExcelWorkbook(false)"
-              class="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition active:scale-95">
-              ⬇️ Download Excel (.xlsx)
-            </button>
-            <button type="button" onclick="exportExcelWorkbook(true)"
-              class="py-2.5 px-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-sm transition active:scale-95">
-              📤 Send to Drive / WA
-            </button>
-            <button type="button" onclick="triggerExcelImport('merge')"
-              class="py-2.5 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition active:scale-95">
-              📥 Import Excel (Merge)
-            </button>
-            <button type="button" onclick="triggerExcelImport('replace')"
-              class="py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold transition active:scale-95">
-              🔄 Import (Replace All)
-            </button>
-          </div>
-          <div class="flex flex-wrap gap-2 pt-0.5">
-            <button type="button" onclick="downloadBlankTemplate()" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold border border-slate-200">Blank Excel Template</button>
-            <button type="button" onclick="exportJsonBackup()" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold border border-slate-200">Backup JSON</button>
-            <button type="button" onclick="document.getElementById('jsonImportInput').click()" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold border border-slate-200">Restore JSON</button>
-          </div>
-        </div>
-
-        <!-- Showroom Profile Card -->
-        <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
-          <h3 class="text-sm font-extrabold text-slate-900">🏪 Showroom Profile (Shown on Quotes)</h3>
-          <form onsubmit="saveShowroomSettings(event)" class="space-y-2.5">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div>
-                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Showroom Name</label>
-                <input name="showroomName" value="${escapeHtml(appState.settings.showroomName)}" class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
-              </div>
-              <div>
-                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Executive / Finance Desk</label>
-                <input name="executiveName" value="${escapeHtml(appState.settings.executiveName)}" class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
-              </div>
-              <div>
-                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Contact Mobile</label>
-                <input name="showroomPhone" type="tel" inputmode="tel" value="${escapeHtml(appState.settings.showroomPhone)}" class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-sm tabular-nums" />
-              </div>
-              <div>
-                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Address / City</label>
-                <input name="showroomAddress" value="${escapeHtml(appState.settings.showroomAddress)}" class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
-              </div>
-            </div>
-            <div>
-              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Quotation Footer Disclaimer</label>
-              <textarea name="quoteDisclaimer" rows="2" class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-xs">${escapeHtml(appState.settings.quoteDisclaimer)}</textarea>
-            </div>
-            <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm">Save Showroom Profile</button>
-          </form>
-        </div>
-
-        <!-- Counter Sales Quick Register -->
-        <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
-          <div class="flex items-center justify-between">
-            <h3 class="text-sm font-extrabold text-slate-900">🧾 Counter Sales Log</h3>
-            <button type="button" onclick="openCounterSaleModal()" class="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold">+ Add Entry</button>
-          </div>
-          <div class="space-y-2">
-            ${(appState.counterSales || []).length ? appState.counterSales.map(cs => `
-              <div class="app-subtle-box rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                <div class="min-w-0">
-                  <div class="font-bold text-slate-900 truncate">${escapeHtml(cs.customer)} — ${escapeHtml(cs.vehicle)}</div>
-                  <div class="text-slate-500">${escapeHtml(cs.date || '')} • ${escapeHtml(cs.execName || '')} ${cs.financer ? '• ' + escapeHtml(cs.financer) : ''}</div>
-                </div>
-                <div class="flex items-center gap-2 shrink-0">
-                  <span class="font-extrabold text-emerald-600 tabular-nums">${formatCompactINR(cs.loanAmount)}</span>
-                  <button type="button" onclick="deleteCounterSale('${escapeHtml(cs.id)}')" class="text-rose-500 font-bold px-1">×</button>
-                </div>
-              </div>`).join('') : '<p class="text-xs text-slate-500">No counter sales entries yet.</p>'}
-          </div>
-        </div>
-
-        <!-- Manage Dropdown Lists -->
-        <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
-          <h3 class="text-sm font-extrabold text-slate-900">📋 Dropdown Lists (Comma Separated)</h3>
-          <form onsubmit="saveListsForm(event)" class="space-y-2.5">
-            <div>
-              <label class="block text-[11px] font-semibold text-slate-600 mb-1">DSE / Executive Names</label>
-              <input name="dseNames" value="${escapeHtml((appState.lists.dseNames || []).join(', '))}" class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
-            </div>
-            <div>
-              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Lead Sources</label>
-              <input name="sources" value="${escapeHtml((appState.lists.sources || []).join(', '))}" class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
-            </div>
-            <div>
-              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Quick Vehicle List</label>
-              <input name="vehicles" value="${escapeHtml((appState.lists.vehicles || []).join(', '))}" class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
-            </div>
-            <button type="submit" class="px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold">Save Lists</button>
-          </form>
-        </div>
-
-        <!-- Storage Usage Meter -->
-        <div class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2">
-          <div class="flex justify-between items-center text-xs">
-            <span class="font-bold text-slate-900">💾 Text Data Storage (localStorage)</span>
-            <span class="font-bold tabular-nums ${pctUsed > 80 ? 'text-rose-600' : 'text-emerald-700'}">${usedMB} MB / 5.00 MB (${pctUsed}%)</span>
-          </div>
-          <div class="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
-            <div class="h-full rounded-full ${pctUsed > 80 ? 'bg-rose-500' : 'bg-emerald-500'}" style="width:${Math.max(2, pctUsed)}%"></div>
-          </div>
-          <p class="text-[11px] text-slate-500">Gallery photos &amp; PDFs live in IndexedDB (separate from this 5 MB cap).</p>
-        </div>
-
-        <!-- Optional Collapsible Google Sheets Sync Drawer -->
-        <details class="app-card bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-          <summary class="text-xs font-bold text-slate-700 cursor-pointer select-none">⚙️ Optional — Advanced: Google Sheets Web App URL</summary>
-          <div class="pt-3 space-y-2">
-            <p class="text-[11px] text-slate-500">You can ignore this completely and use Excel Sync above.</p>
-            <input id="gasUrlInput" type="url" value="${escapeHtml(appState.settings.gasUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-xs" />
-            <div class="flex gap-2">
-              <button type="button" onclick="saveGasUrl()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-bold">Save URL</button>
-              <button type="button" onclick="pushToGas()" class="px-3 py-1.5 rounded-lg bg-sky-50 text-sky-700 border border-sky-200 text-xs font-bold">Push Now</button>
-            </div>
-          </div>
-        </details>
-
-        <!-- Reset Demo Data -->
-        <div class="text-center pt-1">
-          <button type="button" onclick="confirmResetDemo()" class="text-xs font-semibold text-rose-600 hover:underline">Reset App to Fresh Demo Data</button>
-        </div>
-      `;
-    }
-
-    function saveShowroomSettings(ev) {
-      ev.preventDefault();
-      const f = ev.target;
-      appState.settings.showroomName = f.showroomName.value.trim() || 'Apex Motors — 2W Showroom';
-      appState.settings.executiveName = f.executiveName.value.trim();
-      appState.settings.showroomPhone = sanitizePhone(f.showroomPhone.value);
-      appState.settings.showroomAddress = f.showroomAddress.value.trim();
-      appState.settings.quoteDisclaimer = f.quoteDisclaimer.value.trim();
-      saveState();
-      applyUiMode();
-      showToast('Showroom profile saved!');
-    }
-
-    function saveListsForm(ev) {
-      ev.preventDefault();
-      const parse = (s) => s.split(',').map(x => x.trim()).filter(Boolean);
-      appState.lists.dseNames = parse(ev.target.dseNames.value);
-      appState.lists.sources = parse(ev.target.sources.value);
-      appState.lists.vehicles = parse(ev.target.vehicles.value);
-      saveState();
-      showToast('Dropdown lists updated!');
-    }
-
     function saveGasUrl() {
       appState.settings.gasUrl = (document.getElementById('gasUrlInput')?.value || '').trim();
       saveState();
@@ -2437,6 +2722,18 @@
     /* =====================================================================
        14. LEAD ADD / EDIT & CALL LOG MODALS
        ===================================================================== */
+    function buildSelectOptionsHtml(items, selectedVal) {
+      const list = Array.isArray(items) ? items.slice() : [];
+      if (selectedVal && !list.includes(selectedVal)) list.unshift(selectedVal);
+      return list.map(i => `<option value="${escapeHtml(i)}" ${i === selectedVal ? 'selected' : ''}>${escapeHtml(i)}</option>`).join('');
+    }
+
+    function toggleLeadLostBox() {
+      const box = document.getElementById('leadLostBox');
+      const sel = document.getElementById('leadStage');
+      if (box && sel) box.classList.toggle('hidden', sel.value !== 'Lost');
+    }
+
     function openLeadModal(leadId = null) {
       const existing = leadId ? appState.leads.find(l => l.id === leadId) : null;
       const l = existing || {
@@ -2451,6 +2748,8 @@
         source: appState.lists.sources[0] || 'Dealer Counter',
         refName: appState.lists.dseNames[0] || 'Self',
         area: '',
+        competitor: (appState.lists.competitors && appState.lists.competitors[0]) || '',
+        lostReason: (appState.lists.lostReasons && appState.lists.lostReasons[0]) || '',
         nextFollowUp: toDatetimeLocalValue(new Date(Date.now() + 24 * 3600000).toISOString()),
         note: ''
       };
@@ -2494,7 +2793,7 @@
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <div>
               <label class="block text-[11px] font-semibold text-slate-600 mb-1">Stage</label>
-              <select name="stage" class="app-input w-full px-2 py-2 rounded-xl border border-slate-300 text-xs font-semibold">
+              <select id="leadStage" name="stage" onchange="toggleLeadLostBox()" class="app-input w-full px-2 py-2 rounded-xl border border-slate-300 text-xs font-semibold">
                 ${STAGES.map(s => `<option value="${s}" ${l.stage === s ? 'selected' : ''}>${s}</option>`).join('')}
               </select>
             </div>
@@ -2513,6 +2812,22 @@
               <label class="block text-[11px] font-semibold text-slate-600 mb-1">DSE / Ref</label>
               <input name="refName" list="leadRefList" value="${escapeHtml(l.refName)}" class="app-input w-full px-2 py-2 rounded-xl border border-slate-300 text-xs" />
               <datalist id="leadRefList">${(appState.lists.dseNames || []).map(r => `<option value="${escapeHtml(r)}">`).join('')}</datalist>
+            </div>
+          </div>
+
+          <!-- Dynamic Competitor / Lost Reason Box when Stage = Lost -->
+          <div id="leadLostBox" class="${l.stage === 'Lost' ? '' : 'hidden'} grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200">
+            <div>
+              <label class="block text-[11px] font-semibold text-rose-800 mb-1">Competitor</label>
+              <select name="competitor" class="app-input w-full px-2.5 py-2 rounded-xl border border-rose-200 bg-white text-xs font-semibold focus:outline-none">
+                ${buildSelectOptionsHtml(appState.lists.competitors, l.competitor || '')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-rose-800 mb-1">Lost Reason</label>
+              <select name="lostReason" class="app-input w-full px-2.5 py-2 rounded-xl border border-rose-200 bg-white text-xs font-semibold focus:outline-none">
+                ${buildSelectOptionsHtml(appState.lists.lostReasons, l.lostReason || '')}
+              </select>
             </div>
           </div>
 
@@ -2539,6 +2854,7 @@
       `;
 
       openModal(existing ? 'Edit Lead' : 'Add New Lead', body, foot);
+      toggleLeadLostBox();
     }
 
     function saveLeadForm(ev, existingId) {
@@ -2546,6 +2862,7 @@
       const f = ev.target;
       const followUpIso = f.nextFollowUp.value ? new Date(f.nextFollowUp.value).toISOString() : '';
       const existing = existingId ? appState.leads.find(x => x.id === existingId) : null;
+      const stage = f.stage.value;
 
       const updated = {
         id: existingId || ('LD-' + Date.now()),
@@ -2555,14 +2872,16 @@
         onRoadPrice: Number(f.onRoadPrice.value) || 0,
         loanAmount: Number(f.loanAmount.value) || 0,
         warmth: f.warmth.value,
-        stage: f.stage.value,
+        stage,
         source: f.source.value.trim() || 'Dealer Counter',
         refName: f.refName.value.trim() || 'Self',
         area: f.area.value.trim(),
+        competitor: stage === 'Lost' && f.competitor ? f.competitor.value : '',
+        lostReason: stage === 'Lost' && f.lostReason ? f.lostReason.value : '',
         nextFollowUp: followUpIso,
         note: f.note.value.trim(),
         createdAt: existing ? existing.createdAt : new Date().toISOString(),
-        logs: existing ? (existing.logs || []) : [{ at: new Date().toISOString(), text: 'Lead created.' }]
+        logs: existing ? (existing.logs || []) : [{ at: new Date().toISOString(), outcome: 'Created', text: f.note.value.trim() || 'Lead created.' }]
       };
 
       if (existing) {
@@ -2576,6 +2895,152 @@
       showToast(existing ? 'Lead updated!' : 'New lead added!');
     }
 
+    function renderOutcomeChips(selected) {
+      const hid = document.getElementById('outcomeSelectedType');
+      const grp = document.getElementById('outcomeChipGroup');
+      if (hid) hid.value = selected;
+      if (!grp) return;
+      grp.innerHTML = CALL_OUTCOMES.map(o => {
+        const active = o === selected;
+        const cls = active
+          ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100';
+        return `<button type="button" onclick="renderOutcomeChips('${o}')" class="px-3 py-1 rounded-full text-xs font-semibold border transition active:scale-95 ${cls}">${o}</button>`;
+      }).join('');
+    }
+
+    function toggleOutcomeLostBox() {
+      const box = document.getElementById('outcomeLostBox');
+      const sel = document.getElementById('outcomeStage');
+      if (box && sel) box.classList.toggle('hidden', sel.value !== 'Lost');
+    }
+
+    function applyFollowUpChip(preset) {
+      const d = new Date();
+      if (preset === '2h') d.setHours(d.getHours() + 2);
+      else if (preset === 'tmrw11') { d.setDate(d.getDate() + 1); d.setHours(11, 0, 0, 0); }
+      else if (preset === '2d') { d.setDate(d.getDate() + 2); d.setHours(11, 0, 0, 0); }
+      else if (preset === 'monday') {
+        const day = d.getDay();
+        const diff = (8 - day) % 7 || 7;
+        d.setDate(d.getDate() + diff);
+        d.setHours(11, 0, 0, 0);
+      }
+      const inp = document.getElementById('outcomeNextFollowUp');
+      if (inp) inp.value = toDatetimeLocalValue(d.toISOString());
+    }
+
+    function openLogModal(leadId, forceStage = null) {
+      const l = appState.leads.find(x => x.id === leadId);
+      if (!l) return;
+      const initialStage = forceStage || l.stage;
+      const logsHtml = (l.logs || []).length
+        ? l.logs.map(lg => `<div class="border-l-2 border-indigo-200 pl-3 py-0.5">
+            <div class="flex items-center justify-between text-[11px] gap-2">
+              <span class="font-bold text-indigo-700">${escapeHtml(lg.outcome || 'Note')}</span>
+              <span class="text-slate-400 shrink-0">${escapeHtml(formatFollowUpLabel(lg.at))}</span>
+            </div>
+            <p class="text-xs text-slate-600 mt-0.5">${escapeHtml(lg.text)}</p>
+          </div>`).join('')
+        : '<p class="text-xs text-slate-400">No calls logged yet.</p>';
+
+      const body = `
+        <form id="logForm" onsubmit="saveLogForm(event,'${escapeHtml(l.id)}')" class="space-y-3.5">
+          <!-- Restored Quick Call Outcome Chips -->
+          <div class="space-y-1.5">
+            <label class="block text-xs font-semibold text-slate-700">Call Outcome</label>
+            <div id="outcomeChipGroup" class="flex flex-wrap gap-1.5"></div>
+            <input type="hidden" id="outcomeSelectedType" value="Connected" />
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Update Stage</label>
+              <select id="outcomeStage" name="stage" onchange="toggleOutcomeLostBox()" class="app-input w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold">
+                ${STAGES.map(s => `<option value="${s}" ${initialStage === s ? 'selected' : ''}>${s}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Priority</label>
+              <select id="outcomeTemp" name="warmth" class="app-input w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold">
+                ${WARMTH_LEVELS.map(w => `<option value="${w}" ${l.warmth === w ? 'selected' : ''}>${w}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+
+          <!-- Dynamic Competitor / Lost Reason when Stage = Lost -->
+          <div id="outcomeLostBox" class="${initialStage === 'Lost' ? '' : 'hidden'} grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200">
+            <div>
+              <label class="block text-[11px] font-semibold text-rose-800 mb-1">Competitor</label>
+              <select id="outcomeCompetitor" name="competitor" class="app-input w-full px-2.5 py-2 rounded-xl border border-rose-200 bg-white text-xs font-semibold focus:outline-none">
+                ${buildSelectOptionsHtml(appState.lists.competitors, l.competitor || '')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-rose-800 mb-1">Lost Reason</label>
+              <select id="outcomeLostReason" name="lostReason" class="app-input w-full px-2.5 py-2 rounded-xl border border-rose-200 bg-white text-xs font-semibold focus:outline-none">
+                ${buildSelectOptionsHtml(appState.lists.lostReasons, l.lostReason || '')}
+              </select>
+            </div>
+          </div>
+
+          <!-- Restored Quick Next Follow-Up Chips -->
+          <div class="space-y-2">
+            <label class="block text-xs font-semibold text-slate-700">Next Follow-up</label>
+            <div class="flex flex-wrap gap-1.5">
+              <button type="button" onclick="applyFollowUpChip('2h')" class="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-indigo-100 hover:text-indigo-700 text-xs font-semibold transition">+2 Hours</button>
+              <button type="button" onclick="applyFollowUpChip('tmrw11')" class="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-indigo-100 hover:text-indigo-700 text-xs font-semibold transition">Tomorrow 11 AM</button>
+              <button type="button" onclick="applyFollowUpChip('2d')" class="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-indigo-100 hover:text-indigo-700 text-xs font-semibold transition">+2 Days</button>
+              <button type="button" onclick="applyFollowUpChip('monday')" class="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-indigo-100 hover:text-indigo-700 text-xs font-semibold transition">Next Monday</button>
+            </div>
+            <input id="outcomeNextFollowUp" name="nextFollowUp" type="datetime-local" value="${toDatetimeLocalValue(new Date(Date.now() + 24 * 3600000).toISOString())}" class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Remark *</label>
+            <textarea name="text" required rows="2" placeholder="Short note from the call..." class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"></textarea>
+          </div>
+
+          <div class="space-y-2 pt-3 border-t border-slate-200">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">Call History Timeline</h4>
+            <div class="space-y-2.5 max-h-40 overflow-y-auto pr-1">${logsHtml}</div>
+          </div>
+        </form>
+      `;
+
+      const foot = `<div class="flex justify-end gap-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold">Close</button>
+        <button type="submit" form="logForm" class="px-5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold shadow-sm">Save Outcome</button>
+      </div>`;
+
+      openModal(`Log Outcome — ${l.name}`, body, foot, `${l.vehicle || ''} • ${sanitizePhone(l.phone)}`);
+      renderOutcomeChips('Connected');
+      toggleOutcomeLostBox();
+    }
+
+    function saveLogForm(ev, leadId) {
+      ev.preventDefault();
+      const l = appState.leads.find(x => x.id === leadId);
+      if (!l) return;
+      const f = ev.target;
+      const outcome = document.getElementById('outcomeSelectedType')?.value || 'Connected';
+      const note = f.text.value.trim();
+      const stage = f.stage.value;
+
+      l.stage = stage;
+      l.warmth = f.warmth.value;
+      l.note = note;
+      l.competitor = stage === 'Lost' && f.competitor ? f.competitor.value : '';
+      l.lostReason = stage === 'Lost' && f.lostReason ? f.lostReason.value : '';
+      if (f.nextFollowUp.value) l.nextFollowUp = new Date(f.nextFollowUp.value).toISOString();
+      l.logs = l.logs || [];
+      l.logs.unshift({ at: new Date().toISOString(), outcome, text: note });
+      saveState();
+      closeModal();
+      renderCurrentTab();
+      showToast('Call outcome logged!');
+    }
+
     async function deleteLead(leadId) {
       const ok = await showConfirm('Delete Lead?', 'This lead and its call history will be removed permanently.', 'Delete');
       if (!ok) return;
@@ -2584,73 +3049,6 @@
       closeModal();
       renderCurrentTab();
       showToast('Lead deleted.');
-    }
-
-    function openLogModal(leadId) {
-      const l = appState.leads.find(x => x.id === leadId);
-      if (!l) return;
-      const logsHtml = (l.logs || []).length
-        ? l.logs.map(lg => `<div class="app-subtle-box rounded-lg bg-slate-50 border border-slate-100 px-2.5 py-1.5 text-xs">
-            <div class="text-[10px] font-semibold text-slate-400">${escapeHtml(formatFollowUpLabel(lg.at))}</div>
-            <div class="text-slate-700">${escapeHtml(lg.text)}</div>
-          </div>`).join('')
-        : '<p class="text-xs text-slate-400">No call logs yet.</p>';
-
-      const body = `
-        <form id="logForm" onsubmit="saveLogForm(event,'${escapeHtml(l.id)}')" class="space-y-3">
-          <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">Call Outcome / Note *</label>
-            <textarea name="text" required rows="2" placeholder="e.g., Customer confirmed visit tomorrow at 11 AM..." class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"></textarea>
-          </div>
-          <div class="grid grid-cols-2 gap-2.5">
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Update Stage</label>
-              <select name="stage" class="app-input w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold">
-                ${STAGES.map(s => `<option value="${s}" ${l.stage === s ? 'selected' : ''}>${s}</option>`).join('')}
-              </select>
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Priority</label>
-              <select name="warmth" class="app-input w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold">
-                ${WARMTH_LEVELS.map(w => `<option value="${w}" ${l.warmth === w ? 'selected' : ''}>${w}</option>`).join('')}
-              </select>
-            </div>
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">Next Follow-Up</label>
-            <input name="nextFollowUp" type="datetime-local" value="${toDatetimeLocalValue(new Date(Date.now() + 24 * 3600000).toISOString())}" class="app-input w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
-          </div>
-          <div class="space-y-1.5 pt-2 border-t border-slate-100">
-            <h4 class="text-xs font-bold text-slate-700">Previous Activity</h4>
-            <div class="max-h-36 overflow-y-auto space-y-1.5">${logsHtml}</div>
-          </div>
-        </form>
-      `;
-
-      const foot = `<div class="flex justify-end gap-2">
-        <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold">Close</button>
-        <button type="submit" form="logForm" class="px-5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">Save Log</button>
-      </div>`;
-
-      openModal(`Log Call — ${l.name}`, body, foot, `${l.vehicle || ''} • ${sanitizePhone(l.phone)}`);
-    }
-
-    function saveLogForm(ev, leadId) {
-      ev.preventDefault();
-      const l = appState.leads.find(x => x.id === leadId);
-      if (!l) return;
-      const f = ev.target;
-      const note = f.text.value.trim();
-      l.stage = f.stage.value;
-      l.warmth = f.warmth.value;
-      l.note = note;
-      if (f.nextFollowUp.value) l.nextFollowUp = new Date(f.nextFollowUp.value).toISOString();
-      l.logs = l.logs || [];
-      l.logs.unshift({ at: new Date().toISOString(), text: note });
-      saveState();
-      closeModal();
-      renderCurrentTab();
-      showToast('Call log saved!');
     }
 
     /* =====================================================================
@@ -2669,9 +3067,7 @@
       if (!emiWorking || leadId) {
         emiWorking = Object.assign({}, getDefaultEmiConfig(), appState.emiDefaults);
         if (!Array.isArray(emiWorking.selectedTenures)) emiWorking.selectedTenures = ALL_TENURES.slice();
-        if (emiWorking.bpiSettlement !== 'capitalize' && emiWorking.bpiSettlement !== 'first_emi') {
-          emiWorking.bpiSettlement = 'first_emi';
-        }
+        emiWorking.bpiSettlement = 'capitalize';
         if (lead) {
           if (lead.loanAmount > 0) emiWorking.loanAmount = lead.loanAmount;
           if (lead.onRoadPrice > 0) emiWorking.onRoadPrice = lead.onRoadPrice;
@@ -2832,7 +3228,7 @@
         tabContent = `
           <div class="space-y-3">
             <div class="text-[11px] text-slate-600 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 leading-snug">
-              All 4 charges below are <strong>deducted from the Loan Amount</strong> and collected upfront <strong>with Margin Money</strong>. Day-1 BPI is <strong>not</strong> deducted — it is either <strong>added in 1st EMI</strong> or <strong>capitalised</strong> into the loan. Sharing charges is <strong>optional</strong>.
+              All 4 charges below are <strong>deducted from the Loan Amount</strong> and collected upfront <strong>with Margin Money</strong>. Day-1 BPI is <strong>not</strong> deducted — it is <strong>capitalised into the loan principal</strong> to recalculate your 12–60m EMIs. Sharing charges is <strong>optional</strong>.
             </div>
 
             <div class="space-y-2">
@@ -2911,12 +3307,8 @@
                   </div>
                 </div>
 
-                <div>
-                  <label class="block text-[10px] font-semibold text-slate-600 mb-1">How BPI is Settled (Not deducted from Loan)</label>
-                  <select onchange="updateEmiField('bpiSettlement', this.value, false)" class="app-input w-full px-2 py-1.5 rounded-xl border border-slate-300 text-[11px] font-semibold">
-                    <option value="first_emi" ${emiWorking.bpiSettlement !== 'capitalize' ? 'selected' : ''}>Add in 1st EMI Payable</option>
-                    <option value="capitalize" ${emiWorking.bpiSettlement === 'capitalize' ? 'selected' : ''}>Capitalise into Loan Principal (Recalculate EMI)</option>
-                  </select>
+                <div class="rounded-xl bg-white/80 border border-indigo-200 px-2.5 py-1.5 text-[10px] font-semibold text-indigo-800">
+                  BPI Mode: <strong>Capitalised into Loan Principal</strong> (recalculates 12–60m EMIs — never deducted from loan or margin money).
                 </div>
 
                 <div id="liveBpiBreakdown" class="rounded-xl bg-white border border-indigo-100 p-2.5 text-[11px] space-y-1"></div>
@@ -2994,17 +3386,13 @@
 
       const sumBox = document.getElementById('emiLiveSummary');
       if (sumBox) {
-        const bpiModeTag = emiWorking.bpiEnabled
-          ? (calc.bpiSettlement === 'capitalize' ? 'Capitalised' : '1st EMI')
-          : 'Off';
-        const showFirstEmiNote = emiWorking.bpiEnabled && calc.bpiSettlement === 'first_emi' && calc.firstEmiExtraBpi !== 0;
-        const showCapNote = emiWorking.bpiEnabled && calc.bpiSettlement === 'capitalize' && calc.bpiPayable > 0;
+        const bpiModeTag = emiWorking.bpiEnabled ? 'Capitalised' : 'Off';
+        const showCapNote = emiWorking.bpiEnabled && calc.bpiPayable > 0;
         sumBox.innerHTML = `
           <div class="flex items-end justify-between gap-2">
             <div>
               <div class="text-[10px] uppercase tracking-wider text-indigo-300 font-semibold">${calc.primaryTenure}-Month Arrears EMI</div>
               <div class="text-2xl sm:text-3xl font-extrabold tabular-nums leading-tight">${formatINR(calc.primaryPlan.emi)}<span class="text-xs font-medium text-indigo-200">/mo</span></div>
-              ${showFirstEmiNote ? `<div class="text-[10px] text-amber-300 font-semibold mt-0.5">1st EMI incl. BPI: <strong class="tabular-nums">${formatINR(calc.primaryPlan.firstEmi)}</strong></div>` : ''}
               ${showCapNote ? `<div class="text-[10px] text-amber-300 font-semibold mt-0.5">EMI Principal incl. BPI: <strong class="tabular-nums">${formatINR(calc.emiPrincipal)}</strong></div>` : ''}
             </div>
             <div class="text-right">
@@ -3014,7 +3402,7 @@
           </div>
           <div class="grid grid-cols-3 gap-2 pt-2 border-t border-white/15 text-[10px] sm:text-[11px]">
             <div><span class="text-indigo-200 block">Charges (Ded.)</span><strong class="tabular-nums">${formatINR(calc.totalCharges)}</strong></div>
-            <div><span class="text-indigo-200 block">BPI (${bpiModeTag})</span><strong class="tabular-nums ${calc.rawBpi > 0 ? 'text-amber-300' : 'text-emerald-300'}">${calc.rawBpi < 0 ? '-' : ''}${formatINR(Math.abs(calc.rawBpi))}</strong></div>
+            <div><span class="text-indigo-200 block">BPI (${bpiModeTag})</span><strong class="tabular-nums ${calc.bpiPayable > 0 ? 'text-amber-300' : 'text-emerald-300'}">${formatINR(calc.bpiPayable)}</strong></div>
             <div class="text-right"><span class="text-indigo-200 block">Net Disbursed</span><strong class="text-emerald-300 tabular-nums">${formatINR(calc.netLoanDisbursed)}</strong></div>
           </div>
         `;
@@ -3028,23 +3416,17 @@
 
       const bpiEl = document.getElementById('liveBpiBreakdown');
       if (bpiEl) {
-        const settleLine = calc.bpiSettlement === 'capitalize'
-          ? `<div class="flex justify-between text-indigo-800"><span>Capitalised EMI Principal:</span><strong class="tabular-nums">${formatINR(calc.emiPrincipal)}</strong></div>`
-          : `<div class="flex justify-between text-emerald-700"><span>Est. 1st EMI Payable (${calc.primaryTenure}m):</span><strong class="tabular-nums">${formatINR(calc.primaryPlan.firstEmi)}</strong></div>`;
-        const capRebateHint = (calc.bpiSettlement === 'capitalize' && calc.rawBpi < 0)
-          ? `<div class="text-[10px] text-amber-700">Rebate applies only in 1st EMI mode; loan principal remains unchanged.</div>`
-          : '';
         bpiEl.innerHTML = `
           <div class="flex justify-between"><span>Days from Day 1 to 1st EMI:</span><strong>${calc.exactDays} days</strong></div>
           <div class="flex justify-between"><span>Excess over 30-day cycle:</span><strong class="${calc.excessDays > 0 ? 'text-amber-700' : 'text-emerald-700'}">${calc.excessDays > 0 ? '+' : ''}${calc.excessDays} days</strong></div>
           <div class="flex justify-between"><span>Daily Interest (${calc.dayBasis}d basis):</span><strong class="tabular-nums">₹${calc.dailyInterest.toFixed(2)}/day</strong></div>
           <div class="flex justify-between"><span>Full Day-1 Interest (${calc.exactDays}d):</span><strong class="tabular-nums">${formatINR(calc.fullDayOneInterest)}</strong></div>
           <div class="flex justify-between border-t border-slate-200 pt-1 text-indigo-900">
-            <span><strong>Applied BPI (${emiWorking.bpiMode === 'full' ? 'Full Days' : 'Excess Days'}):</strong></span>
-            <strong class="tabular-nums">${calc.rawBpi < 0 ? '−' + formatINR(calc.bpiRebate) + ' rebate' : formatINR(calc.bpiPayable)}</strong>
+            <span><strong>Capitalised BPI (${emiWorking.bpiMode === 'full' ? 'Full Days' : 'Excess Days'}):</strong></span>
+            <strong class="tabular-nums">${calc.bpiPayable > 0 ? formatINR(calc.bpiPayable) : '₹0 (≤30d cycle)'}</strong>
           </div>
-          ${settleLine}
-          ${capRebateHint}
+          <div class="flex justify-between text-indigo-800"><span>Capitalised EMI Principal:</span><strong class="tabular-nums">${formatINR(calc.emiPrincipal)}</strong></div>
+          ${calc.rawBpi < 0 ? `<div class="text-[10px] text-amber-700">Cycle ≤ 30 days — ₹0 capitalised; loan principal stays unchanged.</div>` : ''}
           <div class="text-[10px] text-slate-500 pt-0.5">Not deducted from loan amount or added to upfront margin money.</div>
         `;
       }
@@ -3057,7 +3439,7 @@
           <div class="flex justify-between"><span>Gross Loan Amount:</span><strong class="tabular-nums">${formatINR(calc.loanAmount)}</strong></div>
           ${calc.onRoadPrice > 0 ? `<div class="flex justify-between"><span>Base Margin (ORP − Loan):</span><strong class="tabular-nums">${formatINR(calc.baseMarginMoney)}</strong></div>` : ''}
           <div class="flex justify-between text-rose-600"><span>Less: Total Charges (4 items):</span><strong class="tabular-nums">− ${formatINR(calc.totalCharges)}</strong></div>
-          ${emiWorking.bpiEnabled ? `<div class="flex justify-between text-indigo-700 text-[11px]"><span>Day-1 BPI (${calc.bpiSettlement === 'capitalize' ? 'Capitalised in Loan' : 'Added in 1st EMI'}):</span><span class="font-semibold">Not deducted</span></div>` : ''}
+          ${emiWorking.bpiEnabled ? `<div class="flex justify-between text-indigo-700 text-[11px]"><span>Day-1 BPI (Capitalised in Loan):</span><span class="font-semibold">Not deducted</span></div>` : ''}
           <div class="flex justify-between border-t border-slate-300 pt-1 text-emerald-700 font-bold">
             <span>Net Loan Disbursed to Dealer:</span><span class="tabular-nums">${formatINR(calc.netLoanDisbursed)}</span>
           </div>
@@ -3071,7 +3453,6 @@
       const tb = document.getElementById('liveTenureTableBody');
       if (tb) {
         const selectedSet = new Set(emiWorking.selectedTenures || ALL_TENURES);
-        const showFirstEmiSub = emiWorking.bpiEnabled && calc.bpiSettlement === 'first_emi' && calc.firstEmiExtraBpi !== 0;
         tb.innerHTML = calc.plans.map(p => {
           const isPrimary = p.months === calc.primaryTenure;
           const isChecked = selectedSet.has(p.months);
@@ -3082,10 +3463,7 @@
             <td class="py-2 px-2 font-bold text-slate-900">
               ${p.months} mo ${isPrimary ? '<span class="ml-1 text-[9px] px-1.5 py-0.5 rounded bg-indigo-600 text-white">Main</span>' : ''}
             </td>
-            <td class="py-2 px-2 text-right font-extrabold text-emerald-700">
-              ${formatINR(p.emi)}
-              ${showFirstEmiSub ? `<div class="text-[9px] font-semibold text-amber-700">1st: ${formatINR(p.firstEmi)}</div>` : ''}
-            </td>
+            <td class="py-2 px-2 text-right font-extrabold text-emerald-700">${formatINR(p.emi)}</td>
             <td class="py-2 px-2 text-right text-slate-600">${formatINR(p.totalInterest)}</td>
           </tr>`;
         }).join('');
@@ -3114,9 +3492,7 @@
       if (!Array.isArray(emiWorking.selectedTenures) || !emiWorking.selectedTenures.length) {
         emiWorking.selectedTenures = ALL_TENURES.slice();
       }
-      if (emiWorking.bpiSettlement !== 'capitalize' && emiWorking.bpiSettlement !== 'first_emi') {
-        emiWorking.bpiSettlement = 'first_emi';
-      }
+      emiWorking.bpiSettlement = 'capitalize';
       if (lead.loanAmount > 0) emiWorking.loanAmount = lead.loanAmount;
       if (lead.onRoadPrice > 0) emiWorking.onRoadPrice = lead.onRoadPrice;
       else if (lead.loanAmount > 0 && emiWorking.onRoadPrice < lead.loanAmount) {
@@ -3304,9 +3680,8 @@
         detailRows.push(['Total Charges (with Margin)', formatINR(calc.totalCharges), '#0f172a', true]);
       }
       if (emiWorking.shareBpiNote && emiWorking.bpiEnabled) {
-        const bpiModeText = calc.bpiSettlement === 'capitalize' ? 'Capitalised' : 'In 1st EMI';
-        const bpiLabel = `Day-1 BPI (${calc.exactDays}d, ${bpiModeText})`;
-        const bpiVal = calc.rawBpi < 0 ? `− ${formatINR(calc.bpiRebate)} (rebate)` : formatINR(calc.bpiPayable);
+        const bpiLabel = `Day-1 BPI (${calc.exactDays}d, Capitalised)`;
+        const bpiVal = calc.bpiPayable > 0 ? formatINR(calc.bpiPayable) : '₹0 (≤30d cycle)';
         detailRows.push([bpiLabel, bpiVal, '#b45309', false]);
       }
       if (emiWorking.shareNetDisbursed) {
@@ -3454,9 +3829,6 @@
       ctx.textAlign = 'left';
       ctx.fillText('TENURE', 64, y + 76);
       ctx.textAlign = 'right';
-      if (emiWorking.bpiEnabled && calc.bpiSettlement === 'first_emi' && emiWorking.shareBpiNote) {
-        ctx.fillText('1ST EMI (EST.)', W - 260, y + 76);
-      }
       ctx.fillText('MONTHLY EMI', W - 64, y + 76);
 
       let ty = y + 88;
@@ -3485,12 +3857,6 @@
         }
 
         ctx.textAlign = 'right';
-        if (emiWorking.bpiEnabled && calc.bpiSettlement === 'first_emi' && emiWorking.shareBpiNote) {
-          ctx.fillStyle = '#b45309';
-          ctx.font = '600 18px Inter, Arial, sans-serif';
-          ctx.fillText(formatINR(p.firstEmi), W - 260, ty + 34);
-        }
-
         ctx.fillStyle = isMain ? '#4f46e5' : '#047857';
         ctx.font = '800 24px Inter, Arial, sans-serif';
         ctx.fillText(`${formatINR(p.emi)} / mo`, W - 64, ty + 35);
@@ -3579,9 +3945,8 @@
       }
 
       if (emiWorking.shareBpiNote && emiWorking.bpiEnabled) {
-        const bpiModeText = calc.bpiSettlement === 'capitalize' ? 'Capitalised in Loan' : 'Added in 1st EMI';
-        const bpiTxt = calc.rawBpi < 0 ? `−${formatINR(calc.bpiRebate)} (rebate)` : formatINR(calc.bpiPayable);
-        lines.push(`• Day-1 Broken Period Interest (${calc.exactDays}d, ${bpiModeText}): ${bpiTxt}`);
+        const bpiTxt = calc.bpiPayable > 0 ? formatINR(calc.bpiPayable) : '₹0 (≤30d cycle)';
+        lines.push(`• Day-1 Broken Period Interest (${calc.exactDays}d, Capitalised in Loan): ${bpiTxt}`);
       }
 
       if (emiWorking.shareNetDisbursed) {
@@ -3595,10 +3960,7 @@
       lines.push('*Flexible Monthly EMI Plans (No Advance EMI):*');
       shownPlans.forEach(p => {
         const mark = p.months === calc.primaryTenure ? ' ⭐' : '';
-        const firstNote = (emiWorking.shareBpiNote && emiWorking.bpiEnabled && calc.bpiSettlement === 'first_emi' && calc.firstEmiExtraBpi !== 0)
-          ? ` (1st EMI: ${formatINR(p.firstEmi)})`
-          : '';
-        lines.push(`• ${p.months} Months: *${formatINR(p.emi)}/mo*${firstNote}${mark}`);
+        lines.push(`• ${p.months} Months: *${formatINR(p.emi)}/mo*${mark}`);
       });
 
       lines.push('');
@@ -3672,6 +4034,8 @@
         Source: l.source || '',
         RefName: l.refName || '',
         Area: l.area || '',
+        Competitor: l.competitor || '',
+        LostReason: l.lostReason || '',
         NextFollowUp: l.nextFollowUp || '',
         Note: l.note || '',
         CreatedAt: l.createdAt || ''
@@ -3685,7 +4049,7 @@
     }
 
     function exportLeadsAsCsvFallback(shareAfter = false) {
-      const headers = ['ID', 'Name', 'Mobile', 'Vehicle', 'OnRoadPrice', 'LoanAmount', 'Warmth', 'Stage', 'Source', 'RefName', 'Area', 'NextFollowUp', 'Note', 'CreatedAt'];
+      const headers = ['ID', 'Name', 'Mobile', 'Vehicle', 'OnRoadPrice', 'LoanAmount', 'Warmth', 'Stage', 'Source', 'RefName', 'Area', 'Competitor', 'LostReason', 'NextFollowUp', 'Note', 'CreatedAt'];
       const rows = [headers.join(',')];
       appState.leads.forEach(l => {
         const obj = leadToFlatRow(l);
@@ -3748,18 +4112,33 @@
         const wsCs = XLSX.utils.json_to_sheet(csRows.length ? csRows : [{ ID: '', Date: '', Customer: '', Vehicle: '', LoanAmount: 0, Executive: '', Financer: '', Notes: '' }]);
         XLSX.utils.book_append_sheet(wb, wsCs, 'CounterSales');
 
+        const mcEntries = Object.entries(appState.counterByMonth || {}).map(([month, d]) => ({
+          Month: month,
+          Total: Number(d.total) || 0,
+          Cash: Number(d.cash) || 0,
+          Finance: Number(d.finance) || 0,
+          Target: Number(d.target) || 0,
+          WorkingDaysLeft: Number(d.workingDaysLeft) || 1
+        }));
+        const wsMc = XLSX.utils.json_to_sheet(mcEntries.length ? mcEntries : [{ Month: currentMonthKey(), Total: 0, Cash: 0, Finance: 0, Target: 20, WorkingDaysLeft: 10 }]);
+        XLSX.utils.book_append_sheet(wb, wsMc, 'MonthlyCounter');
+
         const maxLen = Math.max(
+          (appState.lists.competitors || []).length,
           (appState.lists.dseNames || []).length,
           (appState.lists.sources || []).length,
+          (appState.lists.lostReasons || []).length,
           (appState.lists.vehicles || []).length,
           1
         );
         const listRows = [];
         for (let i = 0; i < maxLen; i++) {
           listRows.push({
-            DSE_Names: appState.lists.dseNames[i] || '',
-            Sources: appState.lists.sources[i] || '',
-            Vehicles: appState.lists.vehicles[i] || ''
+            Competitors: (appState.lists.competitors || [])[i] || '',
+            DSE_Names: (appState.lists.dseNames || [])[i] || '',
+            Sources: (appState.lists.sources || [])[i] || '',
+            LostReasons: (appState.lists.lostReasons || [])[i] || '',
+            Vehicles: (appState.lists.vehicles || [])[i] || ''
           });
         }
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(listRows), 'Lists');
@@ -3784,7 +4163,7 @@
       const ws = XLSX.utils.json_to_sheet([{
         ID: '', Name: 'Sample Customer', Mobile: '9876543210', Vehicle: 'Classic 350',
         OnRoadPrice: 225000, LoanAmount: 160000, Warmth: 'Hot', Stage: 'Enquiry',
-        Source: 'Dealer Counter', RefName: 'Amit', Area: 'Haldwani', NextFollowUp: '', Note: ''
+        Source: 'Dealer Counter', RefName: 'Amit', Area: 'Haldwani', Competitor: '', LostReason: '', NextFollowUp: '', Note: ''
       }]);
       XLSX.utils.book_append_sheet(wb, ws, 'Leads');
       const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
@@ -3821,6 +4200,8 @@
         source: pick('source', 'leadsource') || 'Dealer Counter',
         refName: pick('refname', 'ref', 'dse', 'executive', 'dsename') || 'Self',
         area: pick('area', 'location', 'city', 'address') || '',
+        competitor: String(pick('competitor', 'lostto')).trim(),
+        lostReason: String(pick('lostreason', 'reason')).trim(),
         nextFollowUp: pick('nextfollowup', 'followup') || '',
         note: pick('note', 'notes', 'remarks', 'remark', 'comment') || '',
         createdAt: pick('createdat', 'date') || new Date().toISOString()
@@ -3833,6 +4214,7 @@
       try {
         let rows = [];
         let csRows = [];
+        let mcRows = [];
         if (file.name.toLowerCase().endsWith('.csv') || typeof XLSX === 'undefined') {
           const text = await file.text();
           rows = parseSimpleCsv(text);
@@ -3843,6 +4225,9 @@
           rows = XLSX.utils.sheet_to_json(leadSheet, { defval: '' });
           if (wb.Sheets['CounterSales']) {
             csRows = XLSX.utils.sheet_to_json(wb.Sheets['CounterSales'], { defval: '' });
+          }
+          if (wb.Sheets['MonthlyCounter']) {
+            mcRows = XLSX.utils.sheet_to_json(wb.Sheets['MonthlyCounter'], { defval: '' });
           }
         }
 
@@ -3886,6 +4271,22 @@
             notes: String(c.Notes || '')
           }));
           if (pendingExcelImportMode === 'replace') appState.counterSales = cleanCs;
+        }
+
+        if (mcRows.length) {
+          appState.counterByMonth = appState.counterByMonth || {};
+          mcRows.forEach(mc => {
+            const mKey = String(mc.Month || '').trim();
+            if (/^\d{4}-\d{2}$/.test(mKey)) {
+              appState.counterByMonth[mKey] = {
+                total: Math.max(0, Number(mc.Total) || 0),
+                cash: Math.max(0, Number(mc.Cash) || 0),
+                finance: Math.max(0, Number(mc.Finance) || 0),
+                target: Math.max(1, Number(mc.Target) || 1),
+                workingDaysLeft: Math.max(1, Number(mc.WorkingDaysLeft) || 1)
+              };
+            }
+          });
         }
 
         saveState();
