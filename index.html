@@ -394,7 +394,6 @@
             rto: 22400,
             insurance: 16450,
             accessories: 10740,
-            // New editable statutory/delivery quotation fields
             hypothecation: 0,
             numberPlateRc: 0,
             otherAcc: 0,
@@ -417,7 +416,6 @@
             rto: 18560,
             insurance: 14911,
             accessories: 0,
-            // New editable statutory/delivery quotation fields
             hypothecation: 0,
             numberPlateRc: 0,
             otherAcc: 0,
@@ -1270,6 +1268,14 @@
       else if (queueFilter === 'hot') list = active.filter(l => l.temp === 'Hot');
       const q = queueSearch.trim().toLowerCase();
       if (q) list = list.filter(l => `${l.name} ${l.phone} ${l.model} ${l.dse} ${l.address} ${l.remark}`.toLowerCase().includes(q));
+      const dueRank = { overdue: 0, today: 1, upcoming: 2, none: 3 };
+      const tempRank = { Hot: 0, Warm: 1, Cold: 2 };
+      list.sort((a, b) => {
+        const da = dueRank[getDueType(a)], db = dueRank[getDueType(b)];
+        if (da !== db) return da - db;
+        if (tempRank[a.temp] !== tempRank[b.temp]) return tempRank[a.temp] - tempRank[b.temp];
+        return new Date(a.nextFollowUp || '2099-01-01') - new Date(b.nextFollowUp || '2099-01-01');
+      });
       box.innerHTML = list.length
         ? list.map(l => buildLeadCardHtml(l, 'queue')).join('')
         : `<div class="col-span-full bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">No matching leads.</div>`;
@@ -1765,6 +1771,8 @@
                       <div><div class="text-[9px] font-bold text-slate-400">RTO</div><div class="text-[11px] font-bold text-slate-800">${t.rto ? inr(t.rto) : '—'}</div></div>
                       <div><div class="text-[9px] font-bold text-slate-400">Ins</div><div class="text-[11px] font-bold text-slate-800">${t.insurance ? inr(t.insurance) : '—'}</div></div>
                       <div><div class="text-[9px] font-bold text-slate-400">Acc</div><div class="text-[11px] font-bold text-slate-800">${t.accessories ? inr(t.accessories) : '—'}</div></div>
+                    </div>
+
                     ${(num(t.hypothecation) > 0 || num(t.numberPlateRc) > 0 || addons.length) ? `
                       <div class="flex flex-wrap gap-1.5">
                         ${num(t.hypothecation) > 0 ? `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold">Hypothecation: ${inr(t.hypothecation)}</span>` : ''}
@@ -4133,7 +4141,9 @@
         ID: t.id, Model: t.model, Brand: t.brand, ExShowroom: t.exShowroom, RTO: t.rto,
         Insurance: t.insurance, Accessories: t.accessories,
         Hypothecation: num(t.hypothecation), NumberPlateRC: num(t.numberPlateRc),
-        OtherAcc: t.otherAcc,
+        OtherAcc: t.otherAcc, RidingGear: t.ridingGear, ExtWarranty: t.extWarranty,
+        OtherAddonLabel: t.otherAddonLabel, OtherAddonAmt: t.otherAddonAmt,
+        OnRoadPrice: t.onRoadPrice, Warranty: t.warranty,
         Highlights: t.highlights, DriveUrl: t.driveUrl
       }));
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(tplRows), 'Templates');
@@ -4350,7 +4360,9 @@
             exShowroom: num(t0.exShowroom), rto: num(t0.rto), insurance: num(t0.insurance),
             accessories: num(t0.accessories),
             hypothecation: num(t0.hypothecation), numberPlateRc: num(t0.numberPlateRc),
-            otherAcc: num(t0.otherAcc),
+            otherAcc: num(t0.otherAcc), ridingGear: num(t0.ridingGear),
+            extWarranty: num(t0.extWarranty), otherAddonLabel: t0.otherAddonLabel || 'Other Add-on',
+            otherAddonAmt: num(t0.otherAddonAmt),
             warranty: t0.warranty || '', highlights: t0.highlights || '', driveUrl: t0.driveUrl || ''
           };
         }
