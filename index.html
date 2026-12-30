@@ -394,6 +394,9 @@
             rto: 22400,
             insurance: 16450,
             accessories: 10740,
+            // New editable statutory/delivery quotation fields
+            hypothecation: 0,
+            numberPlateRc: 0,
             otherAcc: 0,
             ridingGear: 0,
             extWarranty: 5999,
@@ -414,6 +417,9 @@
             rto: 18560,
             insurance: 14911,
             accessories: 0,
+            // New editable statutory/delivery quotation fields
+            hypothecation: 0,
+            numberPlateRc: 0,
             otherAcc: 0,
             ridingGear: 0,
             extWarranty: 0,
@@ -515,6 +521,8 @@
       rto: 18560,
       insurance: 14911,
       accessories: 0,
+      hypothecation: 0,
+      numberPlateRc: 0,
       otherAcc: 0,
       ridingGear: 0,
       extWarranty: 0,
@@ -642,6 +650,8 @@
         rto: Math.max(0, num(t.rto, 0)),
         insurance: Math.max(0, num(t.insurance, 0)),
         accessories: Math.max(0, num(t.accessories, 0)),
+        hypothecation: Math.max(0, num(t.hypothecation, 0)),
+        numberPlateRc: Math.max(0, num(t.numberPlateRc, 0)),
         otherAcc: Math.max(0, num(t.otherAcc, 0)),
         ridingGear: Math.max(0, num(t.ridingGear, 0)),
         extWarranty: Math.max(0, num(t.extWarranty, 0)),
@@ -1755,10 +1765,10 @@
                       <div><div class="text-[9px] font-bold text-slate-400">RTO</div><div class="text-[11px] font-bold text-slate-800">${t.rto ? inr(t.rto) : '—'}</div></div>
                       <div><div class="text-[9px] font-bold text-slate-400">Ins</div><div class="text-[11px] font-bold text-slate-800">${t.insurance ? inr(t.insurance) : '—'}</div></div>
                       <div><div class="text-[9px] font-bold text-slate-400">Acc</div><div class="text-[11px] font-bold text-slate-800">${t.accessories ? inr(t.accessories) : '—'}</div></div>
-                    </div>
-
-                    ${addons.length ? `
+                    ${(num(t.hypothecation) > 0 || num(t.numberPlateRc) > 0 || addons.length) ? `
                       <div class="flex flex-wrap gap-1.5">
+                        ${num(t.hypothecation) > 0 ? `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold">Hypothecation: ${inr(t.hypothecation)}</span>` : ''}
+                        ${num(t.numberPlateRc) > 0 ? `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold">Number Plate &amp; RC: ${inr(t.numberPlateRc)}</span>` : ''}
                         ${addons.map(a => `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-bold">${escapeHtml(a.label)}: ${inr(a.amount)}</span>`).join('')}
                       </div>
                     ` : ''}
@@ -1803,6 +1813,7 @@
 
       const d = t || {
         id: '', model: '', brand: '', exShowroom: 0, rto: 0, insurance: 0, accessories: 0,
+        hypothecation: 0, numberPlateRc: 0,
         otherAcc: 0, ridingGear: 0, extWarranty: 0, otherAddonLabel: 'Other Add-on', otherAddonAmt: 0,
         onRoadPrice: 0, warranty: '3 Years / 30,000 km', highlights: '', driveUrl: '', hasPhoto: false, hasPdf: false
       };
@@ -1824,6 +1835,8 @@
             <div><label class="block text-xs font-bold text-slate-700 mb-1">Registration / RTO ₹</label><input id="tplRto" type="number" min="0" value="${d.rto || ''}" oninput="recalcTplOrp()" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" /></div>
             <div><label class="block text-xs font-bold text-slate-700 mb-1">Insurance ₹</label><input id="tplIns" type="number" min="0" value="${d.insurance || ''}" oninput="recalcTplOrp()" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" /></div>
             <div><label class="block text-xs font-bold text-slate-700 mb-1">Accessories ₹</label><input id="tplAcc" type="number" min="0" value="${d.accessories || ''}" oninput="recalcTplOrp()" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" /></div>
+            <div><label class="block text-xs font-bold text-slate-700 mb-1">Hypothecation ₹</label><input id="tplHyp" type="number" min="0" value="${d.hypothecation || ''}" oninput="recalcTplOrp()" placeholder="0" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" /></div>
+            <div><label class="block text-xs font-bold text-slate-700 mb-1">Number Plate &amp; RC Card ₹</label><input id="tplNumPlateRc" type="number" min="0" value="${d.numberPlateRc || ''}" oninput="recalcTplOrp()" placeholder="0" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" /></div>
           </div>
 
           <!-- Motorcycle Add-ons (No "Optional" label) -->
@@ -1904,6 +1917,8 @@
         + num(document.getElementById('tplRto')?.value)
         + num(document.getElementById('tplIns')?.value)
         + num(document.getElementById('tplAcc')?.value)
+        + num(document.getElementById('tplHyp')?.value)
+        + num(document.getElementById('tplNumPlateRc')?.value)
         + addons;
       if (sum > 0) {
         const orpEl = document.getElementById('tplOrp');
@@ -1955,6 +1970,8 @@
           rto: Math.max(0, num(document.getElementById('tplRto').value)),
           insurance: Math.max(0, num(document.getElementById('tplIns').value)),
           accessories: Math.max(0, num(document.getElementById('tplAcc').value)),
+          hypothecation: Math.max(0, num(document.getElementById('tplHyp').value)),
+          numberPlateRc: Math.max(0, num(document.getElementById('tplNumPlateRc').value)),
           otherAcc: Math.max(0, num(document.getElementById('tplOtherAcc').value)),
           ridingGear: Math.max(0, num(document.getElementById('tplGear').value)),
           extWarranty: Math.max(0, num(document.getElementById('tplExtWarr').value)),
@@ -2113,6 +2130,8 @@
         rto: num(t.rto),
         insurance: num(t.insurance),
         accessories: num(t.accessories),
+        hypothecation: num(t.hypothecation),
+        numberPlateRc: num(t.numberPlateRc),
         otherAcc: num(t.otherAcc),
         ridingGear: num(t.ridingGear),
         extWarranty: num(t.extWarranty),
@@ -2127,7 +2146,13 @@
     }
 
     function computeQuotationTotals() {
-      const baseSum = num(quoteDraft.exShowroom) + num(quoteDraft.rto) + num(quoteDraft.insurance) + num(quoteDraft.accessories);
+      // Include Hypothecation and Number Plate & RC Card inside Base On-Road total
+      const baseSum = num(quoteDraft.exShowroom)
+        + num(quoteDraft.rto)
+        + num(quoteDraft.insurance)
+        + num(quoteDraft.accessories)
+        + num(quoteDraft.hypothecation)
+        + num(quoteDraft.numberPlateRc);
       const addons = getTemplateAddonsList(quoteDraft);
       const addonSum = addons.reduce((s, a) => s + a.amount, 0);
       const totalOrp = baseSum + addonSum;
@@ -2170,6 +2195,8 @@
                 <div><label class="block text-[11px] font-bold text-slate-600 mb-1">Registration Fee (RTO) ₹</label><input type="number" min="0" value="${quoteDraft.rto || ''}" oninput="quoteDraft.rto=num(this.value); refreshQuoteTotalsUi();" class="w-full px-3 py-1.5 text-sm font-bold rounded-xl border border-slate-200" /></div>
                 <div><label class="block text-[11px] font-bold text-slate-600 mb-1">Insurance ₹</label><input type="number" min="0" value="${quoteDraft.insurance || ''}" oninput="quoteDraft.insurance=num(this.value); refreshQuoteTotalsUi();" class="w-full px-3 py-1.5 text-sm font-bold rounded-xl border border-slate-200" /></div>
                 <div><label class="block text-[11px] font-bold text-slate-600 mb-1">Accessories ₹</label><input type="number" min="0" value="${quoteDraft.accessories || ''}" oninput="quoteDraft.accessories=num(this.value); refreshQuoteTotalsUi();" class="w-full px-3 py-1.5 text-sm font-bold rounded-xl border border-slate-200" /></div>
+                <div><label class="block text-[11px] font-bold text-slate-600 mb-1">Hypothecation ₹</label><input type="number" min="0" value="${quoteDraft.hypothecation || ''}" oninput="quoteDraft.hypothecation=Math.max(0, num(this.value)); refreshQuoteTotalsUi();" placeholder="0" class="w-full px-3 py-1.5 text-sm font-bold rounded-xl border border-slate-200" /></div>
+                <div><label class="block text-[11px] font-bold text-slate-600 mb-1">Number Plate &amp; RC Card ₹</label><input type="number" min="0" value="${quoteDraft.numberPlateRc || ''}" oninput="quoteDraft.numberPlateRc=Math.max(0, num(this.value)); refreshQuoteTotalsUi();" placeholder="0" class="w-full px-3 py-1.5 text-sm font-bold rounded-xl border border-slate-200" /></div>
                 <div><label class="block text-[11px] font-bold text-slate-600 mb-1">Other Accessories ₹</label><input type="number" min="0" value="${quoteDraft.otherAcc || ''}" oninput="quoteDraft.otherAcc=num(this.value); refreshQuoteTotalsUi();" class="w-full px-3 py-1.5 text-sm rounded-xl border border-slate-200" /></div>
                 <div><label class="block text-[11px] font-bold text-slate-600 mb-1">Riding Gear ₹</label><input type="number" min="0" value="${quoteDraft.ridingGear || ''}" oninput="quoteDraft.ridingGear=num(this.value); refreshQuoteTotalsUi();" class="w-full px-3 py-1.5 text-sm rounded-xl border border-slate-200" /></div>
                 <div><label class="block text-[11px] font-bold text-slate-600 mb-1">Extended Warranty ₹</label><input type="number" min="0" value="${quoteDraft.extWarranty || ''}" oninput="quoteDraft.extWarranty=num(this.value); refreshQuoteTotalsUi();" class="w-full px-3 py-1.5 text-sm rounded-xl border border-slate-200" /></div>
@@ -2257,6 +2284,8 @@
         if (num(quoteDraft.rto) > 0) rows.push(['Registration Fee (RTO)', inr(quoteDraft.rto), '#111827', false]);
         if (num(quoteDraft.insurance) > 0) rows.push(['Comprehensive Insurance', inr(quoteDraft.insurance), '#111827', false]);
         if (num(quoteDraft.accessories) > 0) rows.push(['Standard Accessories', inr(quoteDraft.accessories), '#111827', false]);
+        if (num(quoteDraft.hypothecation) > 0) rows.push(['Hypothecation', inr(quoteDraft.hypothecation), '#111827', false]);
+        if (num(quoteDraft.numberPlateRc) > 0) rows.push(['Number Plate & RC Card', inr(quoteDraft.numberPlateRc), '#111827', false]);
       }
       if (quoteDraft.showAddons) {
         qt.addons.forEach(a => rows.push([a.label, inr(a.amount), '#92400e', false]));
@@ -2459,6 +2488,8 @@
       if (num(quoteDraft.rto) > 0) lines.push(`Registration (RTO): ${inr(quoteDraft.rto)}`);
       if (num(quoteDraft.insurance) > 0) lines.push(`Insurance: ${inr(quoteDraft.insurance)}`);
       if (num(quoteDraft.accessories) > 0) lines.push(`Accessories: ${inr(quoteDraft.accessories)}`);
+      if (num(quoteDraft.hypothecation) > 0) lines.push(`Hypothecation: ${inr(quoteDraft.hypothecation)}`);
+      if (num(quoteDraft.numberPlateRc) > 0) lines.push(`Number Plate & RC Card: ${inr(quoteDraft.numberPlateRc)}`);
       qt.addons.forEach(a => lines.push(`${a.label}: ${inr(a.amount)}`));
       if (num(quoteDraft.discount) > 0) lines.push(`Special Discount: −${inr(quoteDraft.discount)}`);
       lines.push(`*Final On-Road Price: ${inr(qt.finalPrice)}*`);
@@ -4100,9 +4131,9 @@
 
       const tplRows = appState.templates.map(t => ({
         ID: t.id, Model: t.model, Brand: t.brand, ExShowroom: t.exShowroom, RTO: t.rto,
-        Insurance: t.insurance, Accessories: t.accessories, OtherAcc: t.otherAcc,
-        RidingGear: t.ridingGear, ExtWarranty: t.extWarranty, OtherAddonLabel: t.otherAddonLabel,
-        OtherAddonAmt: t.otherAddonAmt, OnRoadPrice: t.onRoadPrice, Warranty: t.warranty,
+        Insurance: t.insurance, Accessories: t.accessories,
+        Hypothecation: num(t.hypothecation), NumberPlateRC: num(t.numberPlateRc),
+        OtherAcc: t.otherAcc,
         Highlights: t.highlights, DriveUrl: t.driveUrl
       }));
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(tplRows), 'Templates');
@@ -4317,9 +4348,9 @@
             ...quoteDraft,
             tplId: t0.id, model: t0.model, brand: t0.brand || '',
             exShowroom: num(t0.exShowroom), rto: num(t0.rto), insurance: num(t0.insurance),
-            accessories: num(t0.accessories), otherAcc: num(t0.otherAcc),
-            ridingGear: num(t0.ridingGear), extWarranty: num(t0.extWarranty),
-            otherAddonLabel: t0.otherAddonLabel || 'Other Add-on', otherAddonAmt: num(t0.otherAddonAmt),
+            accessories: num(t0.accessories),
+            hypothecation: num(t0.hypothecation), numberPlateRc: num(t0.numberPlateRc),
+            otherAcc: num(t0.otherAcc),
             warranty: t0.warranty || '', highlights: t0.highlights || '', driveUrl: t0.driveUrl || ''
           };
         }
