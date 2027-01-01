@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Primary corporate navy background gradient -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#071b40" />
+      <stop offset="100%" stop-color="#164396" />
+    </linearGradient>
+    <!-- Showroom gold pinstripe accent -->
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#e0a526" />
+      <stop offset="50%" stop-color="#facc15" />
+      <stop offset="100%" stop-color="#e0a526" />
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed background safe for both square and circular launcher masks -->
+  <rect width="512" height="512" fill="url(#bgGrad)" />
+
+  <!-- Decorative subtle outer ring inside safe zone -->
+  <circle cx="256" cy="242" r="158" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="6" />
+
+  <!-- Bottom corporate crimson & gold bands -->
+  <rect x="0" y="454" width="512" height="58" fill="#c8102e" />
+  <rect x="0" y="440" width="512" height="14" fill="url(#goldGrad)" />
+
+  <!-- Centered 2W emblem -->
+  <text
+    x="256"
+    y="286"
+    text-anchor="middle"
+    fill="#ffffff"
+    font-family="Inter, Arial, Helvetica, sans-serif"
+    font-size="188"
+    font-weight="900"
+    letter-spacing="-6"
+  >2W</text>
+
+  <!-- Gold highlight underline inside safe zone -->
+  <rect x="166" y="318" width="180" height="14" rx="7" fill="url(#goldGrad)" />
+  <text
+    x="256"
+    y="376"
+    text-anchor="middle"
+    fill="#fde68a"
+    font-family="Inter, Arial, Helvetica, sans-serif"
+    font-size="40"
+    font-weight="800"
+    letter-spacing="5"
+  >SMARTLEAD</text>
+</svg>
