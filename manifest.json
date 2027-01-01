@@ -1,0 +1,49 @@
+{
+"id": "/finflow/",
+"name": "SmartLead 2W — Auto-Finance CRM",
+"short_name": "SmartLead 2W",
+"description": "Two-wheeler showroom lead management, EMI calculator, quotation PNG builder, dealer counter and monthly analytics CRM.",
+"start_url": "/finflow/",
+"scope": "/finflow/",
+"display": "standalone",
+"display_override": ["standalone", "minimal-ui"],
+"orientation": "any",
+"background_color": "#071b40",
+"theme_color": "#071b40",
+"categories": ["business", "finance", "productivity"],
+"lang": "en-IN",
+"prefer_related_applications": false,
+"icons": [
+{
+"src": "./icon-192.png",
+"sizes": "192x192",
+"type": "image/png",
+"purpose": "any"
+},
+{
+"src": "./icon-512.png",
+"sizes": "512x512",
+"type": "image/png",
+"purpose": "any"
+},
+{
+"src": "./icon-512-maskable.png",
+"sizes": "512x512",
+"type": "image/png",
+"purpose": "maskable"
+},
+{
+"src": "./icon.svg",
+"sizes": "any",
+"type": "image/svg+xml",
+"purpose": "any"
+}
+],
+"shortcuts": [
+{
+"name": "Open SmartLead 2W CRM",
+"short_name": "Open CRM",
+"url": "/finflow/"
+}
+]
+}
