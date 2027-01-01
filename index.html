@@ -5,6 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>SmartLead 2W — Smart Lead Management &amp; Finance CRM</title>
   <link id="appFavicon" rel="icon" type="image/png" />
+  <!-- PWA / WebAPK Manifest, Theme Color & iOS Home Screen Tags -->
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#071b40" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="SmartLead 2W" />
+  <link rel="apple-touch-icon" sizes="192x192" href="./icon-192.png" />
+  <link rel="apple-touch-icon" sizes="512x512" href="./icon-512.png" />
 
   <!-- Google Fonts: Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -108,6 +117,7 @@
         <span id="liveClock" class="font-medium tracking-tight truncate tabular-nums">Loading time...</span>
       </div>
       <div class="flex items-center gap-2 min-w-0">
+        <button id="headerInstallBtn" type="button" onclick="triggerPwaInstall()" title="Install as standalone app" class="hidden px-2 py-0.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 text-[10px] font-bold shrink-0">📲 Install</button>
         <button id="headerLockBtn" type="button" onclick="manualLockApp()" title="Lock app now" class="hidden px-2 py-0.5 rounded-full bg-white/10 hover:bg-white/20 text-amber-300 text-[10px] font-bold shrink-0">🔒 Lock</button>
         <span id="topBrandTiny" class="font-bold uppercase tracking-wider text-amber-300 truncate max-w-[140px]">SMARTLEAD 2W</span>
       </div>
@@ -6757,6 +6767,35 @@
             </div>
           </div>
 
+          <!-- Install as Standalone App (PWA / WebAPK) & Icon Generator -->
+          <div class="bg-white rounded-2xl border border-emerald-200 p-4 shadow-xs space-y-3">
+            <div class="flex items-start justify-between gap-2 flex-wrap">
+              <div>
+                <h3 class="text-sm sm:text-base font-extrabold text-slate-900">📲 Install App (PWA / WebAPK)</h3>
+                <p class="text-xs text-slate-500">Full-screen Android app with no Chrome tabs — auto-updates from GitHub &amp; keeps saved leads</p>
+              </div>
+              <span id="pwaStatusPill" class="px-2 py-0.5 rounded-full text-[10px] font-bold ${isRunningStandalone() ? 'bg-emerald-100 text-emerald-800' : (deferredInstallPrompt ? 'bg-sky-100 text-sky-800' : 'bg-slate-100 text-slate-600')}">${isRunningStandalone() ? 'Installed ✓' : (deferredInstallPrompt ? 'Ready' : 'Browser Mode')}</span>
+            </div>
+
+            <div class="flex gap-2">
+              <button type="button" onclick="triggerPwaInstall()" class="flex-1 py-2.5 rounded-xl ${isRunningStandalone() ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-emerald-600 hover:bg-emerald-700 text-white'} text-xs font-black">${isRunningStandalone() ? 'Running as Installed App ✓' : (deferredInstallPrompt ? 'Install SmartLead 2W App' : 'How to Install App')}</button>
+              <button type="button" onclick="checkPwaUpdate()" class="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold shrink-0">Update</button>
+            </div>
+
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span class="text-[11px] font-extrabold text-slate-800">Generate PNG App Icons (for GitHub Upload)</span>
+                <span id="pwaIconCheckStatus" class="text-[10px] font-bold text-slate-500">Checking icons...</span>
+              </div>
+              <p class="text-[10.5px] text-slate-500">Uses your saved showroom logo (or badge text &amp; color). Save all 3 PNGs and upload them beside <code>index.html</code>, <code>manifest.json</code> &amp; <code>sw.js</code>:</p>
+              <div class="grid grid-cols-3 gap-1.5">
+                <button type="button" onclick="generateAndDownloadPwaIcon(192, false, 'icon-192.png')" class="py-2 px-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[10.5px] font-extrabold text-navy-900">192×192 PNG</button>
+                <button type="button" onclick="generateAndDownloadPwaIcon(512, false, 'icon-512.png')" class="py-2 px-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[10.5px] font-extrabold text-navy-900">512×512 PNG</button>
+                <button type="button" onclick="generateAndDownloadPwaIcon(512, true, 'icon-512-maskable.png')" class="py-2 px-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[10.5px] font-extrabold text-navy-900">Maskable PNG</button>
+              </div>
+            </div>
+          </div>
+
           <!-- App Identity & Quotation Branding -->
           <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3.5">
             <div>
@@ -6833,6 +6872,7 @@
           </div>
         </section>
       `;
+      checkPwaAssetsStatus();
     }
 
     function autoUpdateCounterFin() {
@@ -7374,8 +7414,262 @@
     }
 
     /* =========================================================================
-       SECTION 14: STARTUP & INACTIVITY TIMER FOR PIN LOCK
+       SECTION 14: STARTUP, PWA / WEBAPK INSTALL & INACTIVITY TIMER
        ========================================================================= */
+    let deferredInstallPrompt = null;
+    let pwaSwRegistration = null;
+
+    /**
+     * Checks whether SmartLead 2W is running in standalone app / WebAPK mode.
+     */
+    function isRunningStandalone() {
+      try {
+        return Boolean(
+          (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+          window.navigator.standalone === true ||
+          (document.referrer && document.referrer.startsWith('android-app://'))
+        );
+      } catch (e) {
+        return false;
+      }
+    }
+
+    /**
+     * Service workers only run on HTTPS or localhost (skipped in Preview/file://).
+     */
+    function isPwaCapableOrigin() {
+      return location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    }
+
+    function updatePwaHeaderBtn() {
+      const btn = document.getElementById('headerInstallBtn');
+      if (!btn) return;
+      btn.classList.toggle('hidden', isRunningStandalone() || !deferredInstallPrompt);
+    }
+
+    /**
+     * Captures Android Chrome's native install prompt for 1-tap WebAPK install.
+     */
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      updatePwaHeaderBtn();
+      if (activeTab === 'counter') renderCurrentTab();
+    });
+
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      updatePwaHeaderBtn();
+      showToast('SmartLead 2W installed as an app!');
+      if (activeTab === 'counter') renderCurrentTab();
+    });
+
+    /**
+     * Registers ./sw.js gracefully on HTTPS origins and notifies when updates arrive.
+     */
+    function registerPwaServiceWorker() {
+      if (!('serviceWorker' in navigator) || !isPwaCapableOrigin()) return;
+      try {
+        navigator.serviceWorker.register('./sw.js', { scope: './' })
+          .then((reg) => {
+            pwaSwRegistration = reg;
+            reg.addEventListener('updatefound', () => {
+              const worker = reg.installing;
+              if (!worker) return;
+              worker.addEventListener('statechange', () => {
+                if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+                  showToast('New app update ready — reopen or tap Update in Counter.', false, 4500);
+                }
+              });
+            });
+          })
+          .catch(() => {
+            // Silent skip if hosting path does not yet include sw.js
+          });
+      } catch (e) {
+        // Ignore in restricted iframe previews
+      }
+    }
+
+    /**
+     * Triggers native WebAPK install dialog when ready, or displays quick instructions.
+     */
+    async function triggerPwaInstall() {
+      if (isRunningStandalone()) {
+        showToast('Already running as an installed app!');
+        return;
+      }
+      if (deferredInstallPrompt) {
+        try {
+          deferredInstallPrompt.prompt();
+          const res = await deferredInstallPrompt.userChoice;
+          if (res && res.outcome === 'accepted') {
+            deferredInstallPrompt = null;
+            updatePwaHeaderBtn();
+          }
+          return;
+        } catch (err) {
+          // Fall through to manual instructions
+        }
+      }
+      openPwaInstallHelpModal();
+    }
+
+    function openPwaInstallHelpModal() {
+      openModal(`
+        <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+          <h3 class="text-base font-extrabold text-slate-900">Install SmartLead 2W App</h3>
+          <button type="button" onclick="closeModal()" class="w-8 h-8 rounded-full hover:bg-slate-100 text-slate-500">✕</button>
+        </div>
+        <div class="p-5 space-y-3 text-xs sm:text-sm text-slate-700 leading-relaxed">
+          <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1">
+            <div class="font-extrabold text-emerald-900">Android (Chrome)</div>
+            <p class="text-xs text-emerald-900">1. Open <strong>deepaksuyal351-2w.github.io/finflow/</strong> in Chrome.<br/>2. Tap <strong>⋮</strong> (top right) → <strong>Add to Home screen</strong> → <strong>Install</strong>.<br/>3. Wait a few seconds — it installs cleanly as a standalone app.</p>
+          </div>
+          <div class="p-3 rounded-xl bg-sky-50 border border-sky-200 space-y-1">
+            <div class="font-extrabold text-sky-900">iPhone (Safari)</div>
+            <p class="text-xs text-sky-900">Tap the <strong>Share</strong> icon → <strong>Add to Home Screen</strong> → <strong>Add</strong>.</p>
+          </div>
+          <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950">
+            <strong>Don't see "Install" yet?</strong> Make sure <code>manifest.json</code>, <code>sw.js</code>, <code>icon-192.png</code>, and <code>icon-512.png</code> are uploaded beside <code>index.html</code> on GitHub, then wait 1 minute and refresh. You can always open the exact same link in Chrome anytime!
+          </div>
+          <div class="flex justify-end pt-1">
+            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-navy-800 text-white text-xs font-bold">Got It</button>
+          </div>
+        </div>
+      `);
+    }
+
+    /**
+     * Checks for a newer GitHub Pages deployment without touching saved leads or media.
+     */
+    async function checkPwaUpdate() {
+      if (!isPwaCapableOrigin()) {
+        showToast('Update check works on your live GitHub Pages link.');
+        return;
+      }
+      showToast('Checking for latest version...', false, 1800);
+      try {
+        if (pwaSwRegistration) {
+          await pwaSwRegistration.update();
+          if (pwaSwRegistration.waiting) {
+            pwaSwRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+          }
+          if (navigator.serviceWorker.controller) {
+            navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_APP_CACHE' });
+          }
+        }
+        setTimeout(() => { window.location.reload(); }, 450);
+      } catch (err) {
+        window.location.reload();
+      }
+    }
+
+    /**
+     * Verifies whether icon-192.png and icon-512.png are already live on GitHub Pages.
+     */
+    async function checkPwaAssetsStatus() {
+      const el = document.getElementById('pwaIconCheckStatus');
+      if (!el) return;
+      if (!isPwaCapableOrigin()) {
+        el.textContent = 'Preview mode';
+        el.className = 'text-[10px] font-bold text-slate-400';
+        return;
+      }
+      try {
+        const [r192, r512] = await Promise.all([
+          fetch('./icon-192.png', { method: 'HEAD', cache: 'no-store' }).catch(() => null),
+          fetch('./icon-512.png', { method: 'HEAD', cache: 'no-store' }).catch(() => null)
+        ]);
+        const ok192 = !!(r192 && r192.ok);
+        const ok512 = !!(r512 && r512.ok);
+        if (ok192 && ok512) {
+          el.textContent = 'PNG icons live ✓';
+          el.className = 'text-[10px] font-bold text-emerald-700';
+        } else {
+          const missing = [!ok192 ? '192' : '', !ok512 ? '512' : ''].filter(Boolean).join(' & ');
+          el.textContent = `Upload ${missing}px PNG`;
+          el.className = 'text-[10px] font-bold text-amber-700';
+        }
+      } catch (e) {
+        el.textContent = 'Save & upload PNGs';
+        el.className = 'text-[10px] font-bold text-slate-500';
+      }
+    }
+
+    /**
+     * Generates a crisp PNG app icon (192x192, 512x512, or maskable 512x512)
+     * from the user's saved showroom logo or badge text/color and downloads it.
+     */
+    async function generateAndDownloadPwaIcon(size, maskable, filename) {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+
+        // Full-bleed opaque corporate navy gradient (required for Android maskable icons)
+        const grad = ctx.createLinearGradient(0, 0, size, size);
+        grad.addColorStop(0, '#071b40');
+        grad.addColorStop(1, '#164396');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, size, size);
+
+        if (maskable) {
+          // Subtle inner accent ring well inside Android's 80% safe circle
+          ctx.beginPath();
+          ctx.arc(size / 2, size / 2, size * 0.36, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
+          ctx.lineWidth = Math.max(3, size * 0.014);
+          ctx.stroke();
+        } else {
+          // Standard icon gets signature crimson & gold bottom stripes
+          ctx.fillStyle = '#c8102e';
+          ctx.fillRect(0, size * 0.885, size, size * 0.115);
+          ctx.fillStyle = '#facc15';
+          ctx.fillRect(0, size * 0.858, size, size * 0.027);
+        }
+
+        // Prefer uploaded showroom logo if available
+        const logoImg = appState.logoDataUrl ? await loadImgSafe(appState.logoDataUrl) : null;
+        if (logoImg) {
+          const boxSize = Math.round(size * (maskable ? 0.50 : 0.64));
+          const bx = Math.round((size - boxSize) / 2);
+          const by = Math.round(maskable ? (size - boxSize) / 2 : (size * 0.84 - boxSize) / 2);
+          const radius = Math.round(boxSize * 0.22);
+          roundRect(ctx, bx, by, boxSize, boxSize, radius);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          const pad = Math.round(boxSize * 0.08);
+          drawImageCover(ctx, logoImg, bx + pad, by + pad, boxSize - pad * 2, boxSize - pad * 2, Math.max(4, radius - pad));
+        } else {
+          const badge = (appState.badgeText || '2W').slice(0, 4).toUpperCase();
+          const centerY = maskable ? size * 0.51 : size * 0.46;
+          const fontRatio = badge.length <= 2 ? (maskable ? 0.30 : 0.36) : (maskable ? 0.21 : 0.25);
+
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#ffffff';
+          ctx.font = `900 ${Math.round(size * fontRatio)}px Inter, Arial, sans-serif`;
+          ctx.fillText(badge, size / 2, centerY, size * 0.72);
+
+          // Gold pill accent line below badge text
+          const barW = size * (maskable ? 0.28 : 0.36);
+          const barH = Math.max(4, size * 0.026);
+          roundRect(ctx, (size - barW) / 2, centerY + size * (maskable ? 0.16 : 0.19), barW, barH, barH / 2);
+          ctx.fillStyle = '#facc15';
+          ctx.fill();
+        }
+
+        const blob = await new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
+        if (!blob) throw new Error('PNG export unavailable');
+        downloadBlob(blob, filename);
+        showToast(`Saved ${filename} (${size}×${size})!`);
+      } catch (err) {
+        showToast(`Could not create ${filename}.`, true);
+      }
+    }
+
     function trackActivity() {
       lastUserActivityAt = Date.now();
     }
@@ -7420,6 +7714,8 @@
         }
 
         applyBranding();
+        updatePwaHeaderBtn();
+        registerPwaServiceWorker();
         updateLiveClock();
         setInterval(updateLiveClock, 1000);
         initInactivityWatcher();
