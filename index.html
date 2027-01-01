@@ -352,6 +352,25 @@
       return !!(ym && /^\d{4}-\d{2}$/.test(ym) && ym < getCurrentMonthKey());
     }
 
+    /**
+     * Auto-calculates remaining days for a month (inclusive of today).
+     * Past/closed months return 0; future months return full month count.
+     */
+    function getRemainingDaysInMonth(ym, exclSundays = false, refDate = new Date()) {
+      if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return 1;
+      const [y, m] = ym.split('-').map(Number);
+      const daysInMonth = new Date(y, m, 0).getDate();
+      const currYm = getCurrentMonthKey(refDate);
+      if (ym < currYm) return 0;
+      const startDay = (ym === currYm) ? refDate.getDate() : 1;
+      if (!exclSundays) return Math.max(0, daysInMonth - startDay + 1);
+      let count = 0;
+      for (let d = startDay; d <= daysInMonth; d++) {
+        if (new Date(y, m - 1, d).getDay() !== 0) count++;
+      }
+      return count;
+    }
+
     function formatDT(iso) {
       if (!iso) return 'Not scheduled';
       const d = new Date(iso);
@@ -479,6 +498,7 @@
         footerNote: 'Indicative quotation subject to credit approval, KYC & final lender sanction terms.',
         marketShareBasis: 'finance',
         targetScope: 'combined', // 'combined' (A = Primary + Other) | 'primary'
+        excludeSundays: false,
         sheetUrl: '',
         autoSync: false,
         lastSync: null,
@@ -523,6 +543,7 @@
             otherDealerOverride: null,
             target: 18,
             workingDaysLeft: 0,
+            workingDaysManual: false,
             financers: { HDFC: 9, Bajaj: 7, IDFC: 4, 'L&T Finance': 2, 'Tata Capital': 2, 'Others/Self': 1 },
             handToHandEntries: []
           },
@@ -534,7 +555,8 @@
             ownOverride: null,
             otherDealerOverride: null,
             target: 20,
-            workingDaysLeft: 5,
+            workingDaysLeft: getRemainingDaysInMonth(ym, false),
+            workingDaysManual: false,
             financers: { HDFC: 10, Bajaj: 7, IDFC: 4, 'L&T Finance': 3, 'Tata Capital': 2, 'Others/Self': 2 },
             handToHandEntries: []
           }
@@ -820,6 +842,7 @@
         footerNote: String(src.footerNote || stg.quoteDisclaimer || base.footerNote),
         marketShareBasis: src.marketShareBasis === 'total' ? 'total' : 'finance',
         targetScope: src.targetScope === 'primary' ? 'primary' : 'combined',
+        excludeSundays: !!src.excludeSundays,
         sheetUrl: String(src.sheetUrl || ''),
         autoSync: !!src.autoSync,
         lastSync: src.lastSync || null,
@@ -952,7 +975,8 @@
           ownOverride: (val.ownOverride === null || val.ownOverride === '' || val.ownOverride === undefined) ? null : Math.max(0, num(val.ownOverride, 0)),
           otherDealerOverride: (val.otherDealerOverride === null || val.otherDealerOverride === '' || val.otherDealerOverride === undefined) ? null : Math.max(0, num(val.otherDealerOverride, 0)),
           target: Math.max(0, num(val.target, 15)),
-          workingDaysLeft: Math.max(0, num(val.workingDaysLeft, 10)),
+          workingDaysLeft: Math.max(0, num(val.workingDaysLeft, getRemainingDaysInMonth(ym, !!src.excludeSundays))),
+          workingDaysManual: !!val.workingDaysManual,
           financers: val.financers && typeof val.financers === 'object' ? { ...val.financers } : {},
           handToHandEntries: h2h
         };
@@ -2191,56 +2215,107 @@
           <button type="button" onclick="closeModal()" class="w-8 h-8 rounded-full hover:bg-slate-100 text-slate-500">✕</button>
         </div>
         <div class="p-5 overflow-y-auto space-y-3.5">
+          <!-- 1-tap direct chat button (no pre-filled template text) -->
+          <button type="button" onclick="openDirectWaChat('${escapeHtml(l.id)}')" class="w-full py-2.5 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-black flex items-center justify-center gap-1.5 transition">
+            <span>💬</span><span>Open Direct Chat (No Template)</span>
+          </button>
+
           <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-bold text-slate-700">Pick a template:</span>
+            <span class="text-xs font-bold text-slate-700">Or pick a template:</span>
             <button type="button" onclick="openWaTemplatesManager()" class="text-[11px] font-bold text-navy-700 hover:underline">Manage Templates</button>
           </div>
           <div class="flex flex-wrap gap-1.5">
+            <button type="button" data-watpl="-1" onclick="selectWaTemplateForLead('${escapeHtml(l.id)}', -1)" class="wa-tpl-chip px-2.5 py-1.5 rounded-full text-[11px] font-bold border transition bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100">Blank / Custom</button>
             ${appState.waTemplates.map((wt, i) => `
               <button type="button" data-watpl="${i}" onclick="selectWaTemplateForLead('${escapeHtml(l.id)}', ${i})" class="wa-tpl-chip px-2.5 py-1.5 rounded-full text-[11px] font-bold border transition ${i === 0 ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}">${escapeHtml(wt.title)}</button>
             `).join('')}
           </div>
           <div>
             <label class="block text-[11px] font-bold text-slate-600 mb-1">Edit message before sending:</label>
-            <textarea id="waMsgPreview" rows="5" class="w-full p-3 text-xs sm:text-sm rounded-xl border border-slate-300 focus:outline-none focus:border-emerald-600">${escapeHtml(preview)}</textarea>
+            <textarea id="waMsgPreview" rows="5" placeholder="Type any custom message, or leave blank to open chat..." class="w-full p-3 text-xs sm:text-sm rounded-xl border border-slate-300 focus:outline-none focus:border-emerald-600">${escapeHtml(preview)}</textarea>
           </div>
           <label class="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
             <input id="waLogSentChk" type="checkbox" checked class="rounded text-emerald-600" />
             <span>Log as "WhatsApp Sent" in timeline</span>
           </label>
           <div class="grid grid-cols-2 gap-2">
-            <button type="button" onclick="copyTextSafe(document.getElementById('waMsgPreview').value)" class="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold">Copy Text</button>
+            <button type="button" onclick="const m=document.getElementById('waMsgPreview').value; if(!m.trim()) showToast('Message box is empty.', true); else copyTextSafe(m);" class="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold">Copy Text</button>
             <button type="button" onclick="sendPickedWa('${escapeHtml(l.id)}')" class="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black">Send on WhatsApp</button>
           </div>
         </div>
       `);
     }
 
+    /**
+     * Switches the WhatsApp modal between a saved template and Blank/Custom (-1).
+     */
     function selectWaTemplateForLead(leadId, idx) {
       const l = appState.leads.find(x => x.id === leadId);
-      const wt = appState.waTemplates[idx];
-      if (!l || !wt) return;
+      if (!l) return;
       const box = document.getElementById('waMsgPreview');
-      if (box) box.value = fillWaTemplateText(wt.text, l);
-      document.querySelectorAll('.wa-tpl-chip').forEach((btn, i) => {
-        btn.className = `wa-tpl-chip px-2.5 py-1.5 rounded-full text-[11px] font-bold border transition ${i === idx ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}`;
+      if (idx === -1) {
+        if (box) { box.value = ''; box.focus(); }
+      } else {
+        const wt = appState.waTemplates[idx];
+        if (!wt) return;
+        if (box) box.value = fillWaTemplateText(wt.text, l);
+      }
+      document.querySelectorAll('.wa-tpl-chip').forEach(btn => {
+        const isSel = Number(btn.dataset.watpl) === idx;
+        btn.className = `wa-tpl-chip px-2.5 py-1.5 rounded-full text-[11px] font-bold border transition ${isSel ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}`;
       });
     }
 
+    /**
+     * Opens the customer's WhatsApp chat directly with no pre-filled text.
+     */
+    function openDirectWaChat(leadId) {
+      const l = appState.leads.find(x => x.id === leadId);
+      if (!l) return;
+      const shouldLog = !!document.getElementById('waLogSentChk')?.checked;
+      const digits = String(l.phone || '').replace(/\D/g, '').slice(-10);
+      if (digits.length < 10) {
+        showToast('Invalid mobile number (need 10 digits).', true);
+        return;
+      }
+      if (shouldLog) {
+        if (!Array.isArray(l.logs)) l.logs = [];
+        l.logs.unshift({ time: new Date().toISOString(), outcome: 'WhatsApp Sent', remark: 'Opened direct WhatsApp chat (no template)' });
+        l.updatedAt = new Date().toISOString();
+        saveState();
+      }
+      closeModal();
+      window.open(`https://wa.me/91${digits}`, '_blank', 'noopener');
+    }
+
+    /**
+     * Sends the edited message, or opens a blank chat if the box is cleared.
+     */
     function sendPickedWa(leadId) {
       const l = appState.leads.find(x => x.id === leadId);
       if (!l) return;
       const msg = (document.getElementById('waMsgPreview')?.value || '').trim();
       const shouldLog = !!document.getElementById('waLogSentChk')?.checked;
       const digits = String(l.phone || '').replace(/\D/g, '').slice(-10);
-      if (shouldLog && msg) {
+      if (digits.length < 10) {
+        showToast('Invalid mobile number (need 10 digits).', true);
+        return;
+      }
+      if (shouldLog) {
         if (!Array.isArray(l.logs)) l.logs = [];
-        l.logs.unshift({ time: new Date().toISOString(), outcome: 'WhatsApp Sent', remark: msg.slice(0, 220) });
+        l.logs.unshift({
+          time: new Date().toISOString(),
+          outcome: 'WhatsApp Sent',
+          remark: msg ? msg.slice(0, 220) : 'Opened direct WhatsApp chat (no template)'
+        });
         l.updatedAt = new Date().toISOString();
         saveState();
       }
       closeModal();
-      window.open(`https://wa.me/${digits.length === 10 ? '91' + digits : ''}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+      const url = msg
+        ? `https://wa.me/91${digits}?text=${encodeURIComponent(msg)}`
+        : `https://wa.me/91${digits}`;
+      window.open(url, '_blank', 'noopener');
     }
 
     function openWaTemplatesManager() {
@@ -5694,7 +5769,7 @@
         `• MTD Loan Value: *${inr(cs.myTotalLoanAmt)}*`,
         `• Primary Market Share: *${cs.marketSharePct}%* (of ${cs.denom} ${appState.marketShareBasis === 'total' ? 'total' : 'fin.'})`,
         `• Target (${tScopeLbl}): *${cs.targetAchieved}/${cs.target}* (${cs.targetPct}%)`,
-        `• Req. Run-Rate: *${cs.runRate}/day* (${cs.remaining} left)`,
+        `• Req. Run-Rate: *${isClosedMonth(r.ym) ? 'Month Closed' : (cs.workingDaysLeft <= 0 ? '0d left' : `${cs.runRate}/day`)}* (${cs.remaining} left${!isClosedMonth(r.ym) ? `, ${cs.workingDaysLeft}d` : ''})`,
         ``,
         `*Active Pipeline:*`,
         `• Hot: ${r.activeHotCount} | Sanctioned: ${r.activeSanctionedCount} | Booked: ${r.activeBookedCount}`
@@ -5777,7 +5852,7 @@
       const tiles = [
         ['MY TOTAL (MTD)', `${cs.myTotalCases}`, `${cs.primaryOwnCases} Pri + ${cs.otherDealerCases} Oth`, '#0b2c66'],
         ['PRIMARY SHARE', `${cs.marketSharePct}%`, `of ${cs.denom} ${appState.marketShareBasis === 'total' ? 'total' : 'fin.'}`, '#c8102e'],
-        ['TARGET PACE', `${cs.targetAchieved}/${cs.target}`, `${cs.runRate}/day needed`, '#b45309']
+        ['TARGET PACE', `${cs.targetAchieved}/${cs.target}`, isClosedMonth(r.ym) ? 'Month Closed' : (cs.workingDaysLeft <= 0 ? '0d left' : `${cs.runRate}/day • ${cs.workingDaysLeft}d left`), '#b45309']
       ];
       tiles.forEach(([t, v, sub, col], i) => {
         const tx = 32 + i * (tileW + 16);
@@ -5907,7 +5982,9 @@
       if (!appState.counterByMonth[ym]) {
         appState.counterByMonth[ym] = {
           total: 0, cash: 0, finance: 0, financeManual: false,
-          ownOverride: null, otherDealerOverride: null, target: 15, workingDaysLeft: 10,
+          ownOverride: null, otherDealerOverride: null, target: 15,
+          workingDaysLeft: getRemainingDaysInMonth(ym, !!appState.excludeSundays),
+          workingDaysManual: false,
           financers: {}, handToHandEntries: []
         };
       }
@@ -5975,18 +6052,22 @@
       const target = Math.max(0, num(m.target, 0));
       const targetPct = target > 0 ? Math.round((targetAchieved / target) * 100) : 0;
       const remaining = Math.max(0, target - targetAchieved);
-      const wDays = Math.max(1, num(m.workingDaysLeft, 1));
-      const runRate = target > 0 ? Math.round((remaining / wDays) * 10) / 10 : 0;
+      const isClosed = isClosedMonth(ym);
+      const autoDaysLeft = getRemainingDaysInMonth(ym, !!appState.excludeSundays);
+      const workingDaysManual = !!m.workingDaysManual;
+      const workingDaysLeft = workingDaysManual ? Math.max(0, num(m.workingDaysLeft, 0)) : autoDaysLeft;
+      const wDays = Math.max(1, workingDaysLeft);
+      const runRate = (target > 0 && !isClosed && workingDaysLeft > 0) ? Math.round((remaining / wDays) * 10) / 10 : 0;
 
-      const hasData = Boolean(
-        num(m.total) > 0 || num(m.cash) > 0 || num(m.finance) > 0 ||
-        hasPriOverride || hasOthOverride || compTotal > 0 ||
+      const hasData = !!(
+        (raw && (num(raw.total) > 0 || num(raw.cash) > 0 || num(raw.finance) > 0 || compTotal > 0 || hasPriOverride || hasOthOverride)) ||
         autoPriCrm > 0 || autoOthCrm > 0 || h2hPriCount > 0 || h2hOthCount > 0 ||
         crmCreatedLeads.length > 0 || lostMonthCount > 0
       );
 
       return {
         ym, m, hasData,
+        finSales, denom, compMap, compTotal,
         autoCrm: autoPriCrm, autoPriCrm, autoOthCrm,
         h2hPriCount, h2hOthCount,
         hasPriOverride, hasOthOverride,
@@ -5997,8 +6078,8 @@
         crmCohortCount: crmMonthCohort.length,
         lostMonthCount,
         convPct,
-        finSales, denom, compMap, compTotal,
-        marketSharePct, targetAchieved, target, targetPct, remaining, runRate
+        marketSharePct, targetAchieved, target, targetPct, remaining, runRate,
+        autoDaysLeft, workingDaysManual, workingDaysLeft
       };
     }
 
@@ -6236,8 +6317,8 @@
             </div>
             <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
               <div class="text-[10px] font-bold uppercase text-slate-400">Target (${appState.targetScope === 'primary' ? 'Primary' : 'Pri + Oth'})</div>
-              <div class="text-xl sm:text-2xl font-black text-amber-600 mt-1">${cs.runRate}/day</div>
-              <div class="text-[11px] font-semibold text-slate-500 mt-1">${cs.targetAchieved}/${cs.target} (${cs.targetPct}%) • ${cs.remaining} left</div>
+              <div class="text-xl sm:text-2xl font-black text-amber-600 mt-1">${isClosedMonth(ym) ? 'Closed' : (cs.remaining === 0 && cs.target > 0 ? 'Done!' : (cs.workingDaysLeft <= 0 ? '0d left' : `${cs.runRate}/day`))}</div>
+              <div class="text-[11px] font-semibold text-slate-500 mt-1">${cs.targetAchieved}/${cs.target} (${cs.targetPct}%) • ${cs.remaining} left${!isClosedMonth(ym) ? ` • ${cs.workingDaysLeft}d` : ''}</div>
             </div>
           </div>
 
@@ -6564,23 +6645,43 @@
 
             <div class="grid grid-cols-2 gap-2.5">
               <div><label class="block text-xs font-bold text-slate-700 mb-1">Monthly Target (Cases)</label><input id="cTarget" type="number" min="0" value="${m.target}" class="w-full px-3 py-2 text-sm font-bold rounded-xl border border-slate-200" /></div>
-              <div><label class="block text-xs font-bold text-slate-700 mb-1">Working Days Left</label><input id="cDays" type="number" min="0" max="31" value="${m.workingDaysLeft}" class="w-full px-3 py-2 text-sm font-bold rounded-xl border border-slate-200" /></div>
+              <div>
+                <div class="flex items-center justify-between gap-1 mb-1">
+                  <label class="text-xs font-bold text-slate-700 truncate">Working Days Left</label>
+                  <span id="cDaysStatus" class="inline-flex items-center shrink-0">
+                    ${cs.workingDaysManual
+                      ? `<button type="button" onclick="resetCounterDaysAuto()" class="text-[9.5px] font-extrabold text-amber-800 bg-amber-100 hover:bg-amber-200 border border-amber-300 px-1.5 py-0.5 rounded-full">Manual • Auto</button>`
+                      : `<span id="cDaysBadge" class="text-[9.5px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-full">Auto${appState.excludeSundays ? ' · No Sun' : ''}</span>`}
+                  </span>
+                </div>
+                <input id="cDays" type="number" min="0" max="31" value="${cs.workingDaysLeft}" oninput="onCounterDaysManualInput()" class="w-full px-3 py-2 text-sm font-bold rounded-xl border border-slate-200" />
+                <label class="inline-flex items-center gap-1.5 mt-1 text-[10.5px] font-semibold text-slate-500 cursor-pointer">
+                  <input type="checkbox" ${appState.excludeSundays ? 'checked' : ''} onchange="toggleExcludeSundays(this.checked)" class="rounded text-navy-800" />
+                  <span>Exclude Sundays</span>
+                </label>
+              </div>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 flex-wrap">
-                <div><div class="text-xs font-extrabold text-slate-800">Market Share Basis</div><div class="text-[10px] text-slate-500">Primary Dealer only</div></div>
-                <div class="inline-flex bg-white p-0.5 rounded-lg border border-slate-200 text-[11px] font-bold">
-                  <button type="button" onclick="appState.marketShareBasis='finance'; saveState(); renderCurrentTab();" class="px-2 py-1 rounded-md ${appState.marketShareBasis === 'finance' ? 'bg-navy-800 text-white' : 'text-slate-600'}">Finance</button>
-                  <button type="button" onclick="appState.marketShareBasis='total'; saveState(); renderCurrentTab();" class="px-2 py-1 rounded-md ${appState.marketShareBasis === 'total' ? 'bg-navy-800 text-white' : 'text-slate-600'}">Total</button>
-                </div>
+            <!-- Market Share Basis & Target Scope Toggles -->
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+              <div>
+                <div class="text-xs font-extrabold text-slate-800">Market Share Basis</div>
+                <div class="text-[10.5px] text-slate-500">Primary Dealer only</div>
               </div>
-              <div class="p-3 rounded-xl bg-teal-50/70 border border-teal-200 flex items-center justify-between gap-2 flex-wrap">
-                <div><div class="text-xs font-extrabold text-teal-900">Target Scope</div><div class="text-[10px] text-teal-700">Default: Primary + Other</div></div>
-                <div class="inline-flex bg-white p-0.5 rounded-lg border border-teal-200 text-[11px] font-bold">
-                  <button type="button" onclick="appState.targetScope='combined'; saveState(); renderCurrentTab();" class="px-2 py-1 rounded-md ${appState.targetScope !== 'primary' ? 'bg-teal-700 text-white' : 'text-slate-600'}">Pri + Oth</button>
-                  <button type="button" onclick="appState.targetScope='primary'; saveState(); renderCurrentTab();" class="px-2 py-1 rounded-md ${appState.targetScope === 'primary' ? 'bg-navy-800 text-white' : 'text-slate-600'}">Primary Only</button>
-                </div>
+              <div class="inline-flex bg-white p-0.5 rounded-lg border border-slate-200 text-xs font-bold shrink-0">
+                <button type="button" onclick="appState.marketShareBasis='finance'; saveState(); renderCurrentTab();" class="px-2.5 py-1 rounded-md transition ${appState.marketShareBasis !== 'total' ? 'bg-navy-800 text-white' : 'text-slate-600'}">Finance</button>
+                <button type="button" onclick="appState.marketShareBasis='total'; saveState(); renderCurrentTab();" class="px-2.5 py-1 rounded-md transition ${appState.marketShareBasis === 'total' ? 'bg-navy-800 text-white' : 'text-slate-600'}">Total</button>
+              </div>
+            </div>
+
+            <div class="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200 flex items-center justify-between gap-2">
+              <div>
+                <div class="text-xs font-extrabold text-emerald-950">Target Scope</div>
+                <div class="text-[10.5px] text-emerald-800">Default: Primary + Other</div>
+              </div>
+              <div class="inline-flex bg-white p-0.5 rounded-lg border border-emerald-200 text-xs font-bold shrink-0">
+                <button type="button" onclick="appState.targetScope='combined'; saveState(); renderCurrentTab();" class="px-2.5 py-1 rounded-md transition ${appState.targetScope !== 'primary' ? 'bg-emerald-700 text-white' : 'text-slate-600'}">Pri + Oth</button>
+                <button type="button" onclick="appState.targetScope='primary'; saveState(); renderCurrentTab();" class="px-2.5 py-1 rounded-md transition ${appState.targetScope === 'primary' ? 'bg-navy-800 text-white' : 'text-slate-600'}">Primary Only</button>
               </div>
             </div>
 
@@ -6897,11 +6998,66 @@
       m.finance = finVal;
       m.financeManual = finVal !== Math.max(0, total - cash);
       m.target = Math.max(0, Math.round(num(document.getElementById('cTarget').value)));
-      m.workingDaysLeft = Math.max(0, Math.round(num(document.getElementById('cDays').value)));
+      const autoDays = getRemainingDaysInMonth(selectedCounterMonth, !!appState.excludeSundays);
+      const rawDaysVal = document.getElementById('cDays').value;
+      if (rawDaysVal === '') {
+        m.workingDaysManual = false;
+        m.workingDaysLeft = autoDays;
+      } else {
+        const enteredDays = Math.max(0, Math.round(num(rawDaysVal)));
+        m.workingDaysLeft = enteredDays;
+        m.workingDaysManual = enteredDays !== autoDays;
+      }
       saveState();
       applyBranding();
       renderCurrentTab();
       showToast(`Saved ${formatMonthLabel(selectedCounterMonth)} Counter & profile!`);
+    }
+
+    /**
+     * Updates the Auto / Manual pill live while typing in Working Days Left.
+     */
+    function onCounterDaysManualInput() {
+      const valStr = document.getElementById('cDays')?.value ?? '';
+      const autoVal = getRemainingDaysInMonth(selectedCounterMonth, !!appState.excludeSundays);
+      const wrap = document.getElementById('cDaysStatus');
+      if (!wrap) return;
+      const isManual = valStr !== '' && Math.max(0, Math.round(num(valStr))) !== autoVal;
+      wrap.innerHTML = isManual
+        ? `<button type="button" onclick="resetCounterDaysAuto()" class="text-[9.5px] font-extrabold text-amber-800 bg-amber-100 hover:bg-amber-200 border border-amber-300 px-1.5 py-0.5 rounded-full">Manual • Auto</button>`
+        : `<span id="cDaysBadge" class="text-[9.5px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-full">Auto${appState.excludeSundays ? ' · No Sun' : ''}</span>`;
+    }
+
+    /**
+     * Toggles whether auto-calculated remaining days skip Sundays without wiping unsaved Counter inputs.
+     */
+    function toggleExcludeSundays(checked) {
+      appState.excludeSundays = !!checked;
+      saveState(false);
+      const m = ensureCounterMonth(selectedCounterMonth);
+      if (!m.workingDaysManual) {
+        const autoVal = getRemainingDaysInMonth(selectedCounterMonth, appState.excludeSundays);
+        m.workingDaysLeft = autoVal;
+        const inp = document.getElementById('cDays');
+        if (inp) inp.value = autoVal;
+      }
+      onCounterDaysManualInput();
+      showToast(appState.excludeSundays ? 'Auto days exclude Sundays.' : 'Auto days count all calendar days.');
+    }
+
+    /**
+     * Clears any manual day override and re-syncs to today's live calendar date.
+     */
+    function resetCounterDaysAuto() {
+      const m = ensureCounterMonth(selectedCounterMonth);
+      m.workingDaysManual = false;
+      const autoVal = getRemainingDaysInMonth(selectedCounterMonth, !!appState.excludeSundays);
+      m.workingDaysLeft = autoVal;
+      saveState();
+      const inp = document.getElementById('cDays');
+      if (inp) inp.value = autoVal;
+      onCounterDaysManualInput();
+      showToast(`Synced to ${autoVal} day${autoVal === 1 ? '' : 's'} left in ${formatShortMonth(selectedCounterMonth)}.`);
     }
 
     function setOwnCounterOverride(val) {
@@ -7084,6 +7240,7 @@
         OwnOverride: c.ownOverride === null || c.ownOverride === undefined ? '' : c.ownOverride,
         OtherDealerOverride: c.otherDealerOverride === null || c.otherDealerOverride === undefined ? '' : c.otherDealerOverride,
         Target: num(c.target), WorkingDaysLeft: num(c.workingDaysLeft),
+        WorkingDaysManual: c.workingDaysManual ? 'YES' : 'NO',
         FinancersJSON: JSON.stringify(c.financers || {}),
         HandToHandJSON: JSON.stringify(c.handToHandEntries || [])
       }));
@@ -7235,6 +7392,9 @@
               m.otherDealerOverride = cr.OtherDealerOverride === '' || cr.OtherDealerOverride === null ? null : Math.max(0, num(cr.OtherDealerOverride));
               m.target = Math.max(0, num(cr.Target, m.target));
               m.workingDaysLeft = Math.max(0, num(cr.WorkingDaysLeft, m.workingDaysLeft));
+              if (cr.WorkingDaysManual !== undefined && cr.WorkingDaysManual !== '') {
+                m.workingDaysManual = String(cr.WorkingDaysManual).toUpperCase() === 'YES';
+              }
               if (cr.FinancersJSON) {
                 try { m.financers = { ...m.financers, ...(JSON.parse(String(cr.FinancersJSON)) || {}) }; } catch (err) {}
               }
